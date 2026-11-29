@@ -523,6 +523,63 @@ export function getLibraryAssets(appid) {
     }
 }
 
+function normalizeCustomUrl(url) {
+    if (typeof url !== 'string') return null;
+    if (url.startsWith('/customimages/')) return url;
+    const match = /^https?:\/\/steamloopback\.host(\/customimages\/.+)$/i.exec(url);
+    return match ? match[1] : null;
+}
+
+function cleanCustomUrls(list) {
+    if (!Array.isArray(list)) return [];
+    const out = [];
+    for (const raw of list) {
+        const url = normalizeCustomUrl(raw);
+        if (url && !out.includes(url)) out.push(url);
+    }
+    return out;
+}
+
+function safeCallCustom(fn, store, overview) {
+    if (typeof fn !== 'function') return [];
+    try {
+        return cleanCustomUrls(fn.call(store, overview));
+    } catch {
+        return [];
+    }
+}
+
+/**
+ * 读取用户在 Steam 库里为某款游戏设置的本地自定义图片（`/customimages/...`）。
+ * 复用客户端 appStore 自身的 bitmask 判定（BHasCustomImages / custom_images_found），
+ * 只返回确实存在的自定义槽位，不会对未自定义的游戏产生任何 404 请求。
+ * 注意：`/customimages/...` 仅限本机同源使用，share.js 的 isSteamArtUrl 会自动剔除，绝不会上传借阅室。
+ */
+export function getCustomArt(overview) {
+    if (!overview) return null;
+    const store = getAppStore();
+    if (!store) return null;
+    try {
+        const hasFlag =
+            typeof overview.BHasCustomImages === 'function'
+                ? overview.BHasCustomImages()
+                : Number(overview.rt_custom_image_mtime) > 0;
+        if (!hasFlag) return null;
+        const capsule = safeCallCustom(store.GetCustomVerticalCapsuleURLs, store, overview);
+        const hero = safeCallCustom(store.GetCustomHeroImageURLs, store, overview);
+        const header = safeCallCustom(
+            store.GetCustomLandcapeImageURLs ?? store.GetCustomLandscapeImageURLs,
+            store,
+            overview,
+        );
+        const logo = safeCallCustom(store.GetCustomLogoImageURLs, store, overview);
+        if (!capsule.length && !hero.length && !header.length && !logo.length) return null;
+        return { capsule, hero, header, logo };
+    } catch {
+        return null;
+    }
+}
+
 /** Read native details directly: the Steam store callback can overwrite unloaded disk caches. */
 export async function requestLibraryAssets(appid, { signal } = {}) {
     const existing = getLibraryAssets(appid);

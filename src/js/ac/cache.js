@@ -49,6 +49,7 @@ const KEY_EXTRA = `${NS}:v${CACHE_VERSION}:extra`;
 const KEY_FAILURES = `${NS}:v${CACHE_VERSION}:failures`;
 const KEY_SETS = `${NS}:v${CACHE_VERSION}:sets`;
 const KEY_UPGRADED = `${NS}:v${CACHE_VERSION}:upgraded`;
+const KEY_HIDDEN = `${NS}:v${CACHE_VERSION}:hidden`;
 const RARE_CACHE_VERSION = 4;
 // 完成日期缓存换过两次格式：:dates 是在成就接口还没接通时写下的（失败名单不可信），
 // :completion 整份共用一个 30 天期限。两者都直接弃用，见 readDates()。
@@ -357,6 +358,27 @@ export function readUpgraded() {
 
 export function writeUpgraded(appids) {
     writeJson(KEY_UPGRADED, { appids: [...appids] });
+}
+
+/* ── 用户隐藏的卡片 ─────────────────────────────────────────────────────── */
+
+/** @returns {Set<number>} 被用户从收藏册里隐藏的游戏 appid（按账号隔离） */
+export function readHidden() {
+    const parsed = readJson(KEY_HIDDEN);
+    if (!Array.isArray(parsed?.appids)) return new Set();
+    return new Set(
+        parsed.appids
+            .map(Number)
+            .filter((id) => Number.isInteger(id) && id > 0),
+    );
+}
+
+/** @param {Iterable<number>} appids */
+export function writeHidden(appids) {
+    const list = [...new Set([...(appids ?? [])].map(Number).filter((id) => Number.isInteger(id) && id > 0))].sort(
+        (a, b) => a - b,
+    );
+    writeJson(KEY_HIDDEN, { appids: list });
 }
 
 /* ── 上次翻到的位置 ─────────────────────────────────────────────────────── */

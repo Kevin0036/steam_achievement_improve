@@ -131,13 +131,23 @@ async function sample(doc, url, visibleRatio) {
     return mute(rgbToHsl(r / weight, g / weight, b / weight));
 }
 
+function toneCacheKey(appid, urls) {
+    const first = Array.isArray(urls) ? urls[0] : null;
+    if (typeof first === 'string' && first.startsWith('/customimages/')) {
+        return `${appid}|${first}`;
+    }
+    return appid;
+}
+
 /**
  * 取卡面底色。先查缓存；没有就依次尝试候选地址。
+ * 使用自定义本地背景（`/customimages/...`）时按具体地址独立缓存，换图即自动重新取色。
  * @returns {Promise<{h:number,s:number,l:number}|null>}
  */
 export async function getTone(doc, appid, urls, visibleRatio = 1.3) {
     const store = readStore();
-    const cached = store[appid];
+    const key = toneCacheKey(appid, urls);
+    const cached = store[key];
     if (Array.isArray(cached) && cached.length === 3) {
         return { h: cached[0], s: cached[1], l: cached[2] };
     }
@@ -145,7 +155,7 @@ export async function getTone(doc, appid, urls, visibleRatio = 1.3) {
         try {
             const tone = await sample(doc, url, visibleRatio);
             if (!tone) continue;
-            store[appid] = [Math.round(tone.h), +tone.s.toFixed(3), +tone.l.toFixed(3)];
+            store[key] = [Math.round(tone.h), +tone.s.toFixed(3), +tone.l.toFixed(3)];
             writeStore();
             return tone;
         } catch {
@@ -156,8 +166,9 @@ export async function getTone(doc, appid, urls, visibleRatio = 1.3) {
 }
 
 /** 只查缓存、不采样：书签翻阅时飞过的页用这个，采样要在主线程解码图片 */
-export function peekTone(appid) {
-    const cached = readStore()[appid];
+export function peekTone(appid, urls = null) {
+    const store = readStore();
+    const cached = store[toneCacheKey(appid, urls)] ?? store[appid];
     return Array.isArray(cached) && cached.length === 3 ? { h: cached[0], s: cached[1], l: cached[2] } : null;
 }
 

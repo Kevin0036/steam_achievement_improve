@@ -31,7 +31,7 @@ import {
     updateAlbum,
     writeShareRecord,
 } from './share.js';
-import { getState } from './store.js';
+import { getState, getVisibleCards } from './store.js';
 import { readYearSelections } from './cache.js';
 import { loadBadge, peekBadgeUrl } from './badges.js';
 import { copyText } from './clipboard.js';
@@ -399,7 +399,7 @@ export function openBorrowRoom({ doc, trigger = null, onClosed = null, onError =
         setLobby(false);
         tip('正在准备寄信…');
 
-        const cards = getState()?.cards ?? [];
+        const cards = getVisibleCards();
         const person = await resolveShareOwner();
         if (destroyed || gen !== opSeq || mode !== 'out') return;
         if (!person?.accountId) {
@@ -485,7 +485,7 @@ export function openBorrowRoom({ doc, trigger = null, onClosed = null, onError =
         hideResult();
         resetMail();
         setLobby(false);
-        const cards = getState()?.cards ?? [];
+        const cards = getVisibleCards();
         applyView(viewForCards(cards, owner));
         openBookBtn.hidden = true;
         mail.className = 'rm-mail show open hv back';
@@ -549,7 +549,7 @@ export function openBorrowRoom({ doc, trigger = null, onClosed = null, onError =
     }
 
     async function buildCurrentSnapshot() {
-        const cards = getState()?.cards ?? [];
+        const cards = getVisibleCards();
         if (!cards.length) throw new Error('这本册子还是空的，先收几款全成就游戏吧。');
         if (!owner?.accountId) throw new Error('没能确认当前 Steam 账号，请稍后再试。');
         const yearSelections = readYearSelections();

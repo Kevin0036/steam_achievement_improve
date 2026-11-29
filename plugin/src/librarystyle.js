@@ -41,10 +41,20 @@ const DLC_FROM_3_CLASS = 'ZIGP3oO2DN1MGwxWyf54t';
 const HZ_CLASS = 'ac-hz';
 
 // 游戏详情页 & 成就详情页实时水合目标（桌面端）
+const GP_SECTION_CLASS = '_2r4TK4BAuU-J4FuF_O7v_5';
 const GP_HIGHLIGHT_CLASS = '_2xTb6N-jUUQ-mIkMB6OVMm';
 const DETAIL_HEADING_CLASS = '_2Cap9kDsIiQhd0jROKcZh1';
+const DETAIL_WRAP_CLASS = '_3Gs55Ei71cZRSIZfm38P5r';
 const DETAIL_ALL_COMPLETE_CLASS = '_1GSxIoYhz0hxXOYI0_NNnl';
 const DETAIL_UNLOCKED_COUNT_CLASS = '_2d9vai7rjfYszJbUlShoM6';
+const ARTWORK_LINK_CLASS = '_2fgRWeqCxu3KBguIv00_qq';
+const COMPACT_HEADER_CLASS = '_3BfZdHfjYYh4SgetsHLs0M';
+const ACH_TABLE_CLASS = '_1BnbXfdEvRubouJucJRU7z';
+const ACH_ROW_CLASS = 'ZjLfk-YYYg2BeAX0wJt3k';
+const ALBUM_ROOT_CLASS = 'ac-cardpack';
+const BORROW_ROOT_CLASS = 'ac-borrow';
+const EXPORT_ROOT_CLASS = 'ac-export';
+const PETS_ROOT_CLASS = 'ac-bb-pets';
 const SUMMARY_COMPACT_CLASS = 'ac-summary-compact';
 const MINI_ACH_CLASS = 'UAhWiMg9Q2VPsQQBj_ikT';
 const MINI_COUNT_CLASS = '_2muiKHUkOiTvX-6arqnQUC';
@@ -56,8 +66,11 @@ const AWARD_DLC_CLASS = '_3K-0Zj_9geS1PUGbZyxt94';
 const PBAR_FX_CLASS = 'ac-pbar-fx';
 const PBAR_TIP_CLASS = 'ac-pbar-tip';
 
+const RELEVANT_ANCESTOR_SEL = `.${HZ_CLASS}, .${PBAR_FX_CLASS}, .${SUMMARY_COMPACT_CLASS}, .${ACH_TABLE_CLASS}, .${ALBUM_ROOT_CLASS}, .${BORROW_ROOT_CLASS}, .${EXPORT_ROOT_CLASS}, .${PETS_ROOT_CLASS}, .${PILL_CLASS}, .${GP_HIGHLIGHT_CLASS}, .${DETAIL_HEADING_CLASS}, .${MINI_ACH_CLASS}`;
+
 const seen = new Set();
 const observers = new WeakMap();
+const fxObservers = new WeakMap();
 let startupRetriesStarted = false;
 let liveAllSetsIds = new Set();
 let allSetsIds = new Set();
@@ -347,14 +360,44 @@ function parseRatioOrPctFromText(text) {
     return null;
 }
 
+function observeProgressBarVisibility(fx, doc) {
+    const IO = doc?.defaultView?.IntersectionObserver || globalThis.IntersectionObserver;
+    if (typeof IO !== 'function' || !fx) return;
+    let io = fxObservers.get(doc);
+    if (!io) {
+        io = new IO((entries) => {
+            for (const entry of entries) {
+                const target = entry.target;
+                if (!target.isConnected) {
+                    io.unobserve(target);
+                    continue;
+                }
+                if (entry.isIntersecting) {
+                    if (target.dataset.acOffscreen !== undefined) delete target.dataset.acOffscreen;
+                } else if (target.dataset.acOffscreen !== '1') {
+                    target.dataset.acOffscreen = '1';
+                }
+            }
+        });
+        fxObservers.set(doc, io);
+    }
+    try {
+        io.observe(fx);
+    } catch {
+        /* 忽略 */
+    }
+}
+
 function ensureProgressBarOverlays(track, doc) {
     if (!track || !doc) return;
-    if (!track.querySelector(`:scope > .${PBAR_FX_CLASS}`)) {
-        const fx = doc.createElement('span');
+    let fx = track.querySelector(`:scope > .${PBAR_FX_CLASS}`);
+    if (!fx) {
+        fx = doc.createElement('span');
         fx.className = PBAR_FX_CLASS;
         fx.setAttribute('aria-hidden', 'true');
         fx.innerHTML = `<span class="ac-pbar-sweep"></span><span class="ac-pbar-stars">${PBAR_STARS_HTML}</span>`;
         track.appendChild(fx);
+        observeProgressBarVisibility(fx, doc);
     }
     if (!track.querySelector(`:scope > .${PBAR_TIP_CLASS}`)) {
         const tip = doc.createElement('span');
@@ -364,11 +407,60 @@ function ensureProgressBarOverlays(track, doc) {
     }
 }
 
+/** 一次性标记成就详情页顶部 Grid 与三个槽位（取代 gameach.css 的全局 :has() 选择器，彻底消除虚拟滚动时的样式失效风暴） */
+function hydrateDetailHeaderGrid(host) {
+    if (!host?.classList?.contains(DETAIL_HEADING_CLASS)) return;
+    let headerSlot = host;
+    let grid = host.parentElement;
+    for (let depth = 0; grid && depth < 4; depth += 1) {
+        if (!grid.classList?.contains(COMPACT_HEADER_CLASS)) {
+            let capsuleSlot = null;
+            let titleSlot = null;
+            for (let i = 0; i < grid.children.length; i += 1) {
+                const child = grid.children[i];
+                if (child === headerSlot) continue;
+                if (!capsuleSlot && child.querySelector(`:scope > .${ARTWORK_LINK_CLASS}`)) {
+                    capsuleSlot = child;
+                } else if (!titleSlot) {
+                    titleSlot = child;
+                }
+            }
+            if (capsuleSlot) {
+                if (grid.dataset.acAchGrid !== '1') grid.dataset.acAchGrid = '1';
+                if (capsuleSlot.dataset.acAchSlot !== 'capsule') capsuleSlot.dataset.acAchSlot = 'capsule';
+                if (headerSlot.dataset.acAchSlot !== 'header') headerSlot.dataset.acAchSlot = 'header';
+                if (titleSlot && titleSlot.dataset.acAchSlot !== 'title') titleSlot.dataset.acAchSlot = 'title';
+                return;
+            }
+        }
+        headerSlot = grid;
+        grid = grid.parentElement;
+    }
+}
+
 /** 精简成就详情页顶部概览文字（隐藏冗长多行原文，安全追加单行精炼排印，不改动 React 子节点） */
 function hydrateSummaryUnlockedCount(host, doc) {
     if (!host?.classList?.contains(DETAIL_HEADING_CLASS)) return;
     const box = host.querySelector(`.${DETAIL_UNLOCKED_COUNT_CLASS}`);
     if (!box) return;
+
+    // 同步标记概览框内部对齐容器，供纯属性选择器命中（零 :has()）
+    const rowEl = box.parentElement;
+    if (rowEl && rowEl !== host && rowEl.dataset.acSummaryRow !== '1') rowEl.dataset.acSummaryRow = '1';
+    const gridEl = host.firstElementChild;
+    if (gridEl && gridEl.contains(box)) {
+        if (gridEl.dataset.acSummaryGrid !== '1') gridEl.dataset.acSummaryGrid = '1';
+        const firstCol = gridEl.firstElementChild;
+        if (firstCol && firstCol.contains(box)) {
+            for (let i = 0; i < firstCol.children.length; i += 1) {
+                const colChild = firstCol.children[i];
+                if (colChild.contains(box)) {
+                    if (colChild.dataset.acSummaryMain !== '1') colChild.dataset.acSummaryMain = '1';
+                    break;
+                }
+            }
+        }
+    }
 
     let primaryText = '';
     for (let i = 0; i < box.children.length; i += 1) {
@@ -437,7 +529,15 @@ function hydrateSummaryUnlockedCount(host, doc) {
 export function hydrateGameAchHeader(host, doc = host?.ownerDocument) {
     if (!host || !doc || host.closest?.('.BasicUI')) return;
 
+    hydrateDetailHeaderGrid(host);
     hydrateSummaryUnlockedCount(host, doc);
+
+    if (host.classList.contains(DETAIL_HEADING_CLASS)) {
+        const wrap = host.parentElement;
+        if (wrap?.classList?.contains(DETAIL_WRAP_CLASS) && wrap.dataset.acSummaryWrap !== '1') {
+            wrap.dataset.acSummaryWrap = '1';
+        }
+    }
 
     const firstSeg = host.querySelector(`.${SEG_UNLOCKED_CLASS}`);
     const track = firstSeg?.parentElement ?? null;
@@ -465,11 +565,33 @@ export function hydrateGameAchHeader(host, doc = host?.ownerDocument) {
 
     if (isAllSets) {
         if (host.dataset.acSets !== 'all') host.dataset.acSets = 'all';
-    } else if (host.dataset.acSets !== undefined) {
-        delete host.dataset.acSets;
+        if (!hasDlcAward) {
+            if (host.dataset.acBadgeSingle !== '1') host.dataset.acBadgeSingle = '1';
+        } else if (host.dataset.acBadgeSingle !== undefined) {
+            delete host.dataset.acBadgeSingle;
+        }
+    } else {
+        if (host.dataset.acSets !== undefined) delete host.dataset.acSets;
+        if (host.dataset.acBadgeSingle !== undefined) delete host.dataset.acBadgeSingle;
     }
 
-    if (track) ensureProgressBarOverlays(track, doc);
+    if (host.classList.contains(GP_HIGHLIGHT_CLASS)) {
+        const sec = host.closest?.(`.${GP_SECTION_CLASS}`);
+        if (sec) {
+            if (sec.dataset.acAchSection !== '1') sec.dataset.acAchSection = '1';
+            if (sec.dataset.acTier !== tier) sec.dataset.acTier = tier;
+        }
+    }
+
+    if (track) {
+        if (track.dataset.acPbarTrack !== '1') track.dataset.acPbarTrack = '1';
+        if (hasDlcSeg) {
+            if (track.dataset.acPbarMulti !== '1') track.dataset.acPbarMulti = '1';
+        } else if (track.dataset.acPbarMulti !== undefined) {
+            delete track.dataset.acPbarMulti;
+        }
+        ensureProgressBarOverlays(track, doc);
+    }
 }
 
 /** 同步游戏页顶部开始栏成就概览条（MiniAchievements） */
@@ -532,25 +654,75 @@ export function observeLibraryDocument(doc) {
     const ObserverCtor = doc.defaultView?.MutationObserver || globalThis.MutationObserver;
     if (typeof ObserverCtor !== 'function') return;
 
+    const pendingPills = new Set();
+    const pendingHeaders = new Set();
+    const pendingMinis = new Set();
+    let flushScheduled = false;
+
+    const flushPending = () => {
+        flushScheduled = false;
+        if (pendingPills.size > 0) {
+            const list = [...pendingPills];
+            pendingPills.clear();
+            for (const pill of list) {
+                if (pill.isConnected) hydrateHorizonPill(pill, doc);
+            }
+        }
+        if (pendingHeaders.size > 0) {
+            const list = [...pendingHeaders];
+            pendingHeaders.clear();
+            for (const hdr of list) {
+                if (hdr.isConnected) hydrateGameAchHeader(hdr, doc);
+            }
+        }
+        if (pendingMinis.size > 0) {
+            const list = [...pendingMinis];
+            pendingMinis.clear();
+            for (const mn of list) {
+                if (mn.isConnected) hydrateMiniAchievements(mn);
+            }
+        }
+    };
+
+    const scheduleFlush = () => {
+        if (flushScheduled) return;
+        flushScheduled = true;
+        const raf = doc.defaultView?.requestAnimationFrame?.bind(doc.defaultView);
+        if (raf) raf(flushPending);
+        else window.setTimeout(flushPending, 16);
+    };
+
     const observer = new ObserverCtor((records) => {
-        const batch = new Set();
-        const headerBatch = new Set();
-        const miniBatch = new Set();
         const queue = (pill) => {
-            if (pill) batch.add(pill);
+            if (pill) pendingPills.add(pill);
         };
         const queueHeader = (el) => {
-            if (el) headerBatch.add(el);
+            if (el) pendingHeaders.add(el);
         };
         const queueMini = (el) => {
-            if (el) miniBatch.add(el);
+            if (el) pendingMinis.add(el);
         };
         const queueSubtree = (node) => {
             if (!node || node.nodeType !== 1) return;
-            if (node.classList?.contains(HZ_CLASS) || node.classList?.contains(PBAR_FX_CLASS) || node.classList?.contains(PBAR_TIP_CLASS) || node.classList?.contains(SUMMARY_COMPACT_CLASS)) return;
-            if (node.classList?.contains(PILL_CLASS)) queue(node);
-            if (node.classList?.contains(GP_HIGHLIGHT_CLASS) || node.classList?.contains(DETAIL_HEADING_CLASS)) queueHeader(node);
-            if (node.classList?.contains(MINI_ACH_CLASS)) queueMini(node);
+            const cl = node.classList;
+            // O(1) 快速跳过：我们自己的叠层节点、卡册/借阅室/弹窗子树 & 成就详情页虚拟滚动行（里面永不含待水合组件）
+            if (
+                cl?.contains(HZ_CLASS) ||
+                cl?.contains(PBAR_FX_CLASS) ||
+                cl?.contains(PBAR_TIP_CLASS) ||
+                cl?.contains(SUMMARY_COMPACT_CLASS) ||
+                cl?.contains(ACH_ROW_CLASS) ||
+                cl?.contains(ACH_TABLE_CLASS) ||
+                cl?.contains(ALBUM_ROOT_CLASS) ||
+                cl?.contains(BORROW_ROOT_CLASS) ||
+                cl?.contains(EXPORT_ROOT_CLASS) ||
+                cl?.contains('ac-leaf')
+            ) {
+                return;
+            }
+            if (cl?.contains(PILL_CLASS)) queue(node);
+            if (cl?.contains(GP_HIGHLIGHT_CLASS) || cl?.contains(DETAIL_HEADING_CLASS)) queueHeader(node);
+            if (cl?.contains(MINI_ACH_CLASS)) queueMini(node);
             if (node.getElementsByClassName) {
                 const pills = node.getElementsByClassName(PILL_CLASS);
                 for (let i = 0; i < pills.length; i += 1) queue(pills[i]);
@@ -563,29 +735,49 @@ export function observeLibraryDocument(doc) {
             }
         };
 
+        // 同一批 MutationRecord 经常反复命中同一个容器（例如虚拟滚动容器）：按 target 去重，避免重复 closest 遍历
+        const ancestorCache = new Map();
+        const findRelevantAncestor = (el) => {
+            if (ancestorCache.has(el)) return ancestorCache.get(el);
+            const hit = el.closest?.(RELEVANT_ANCESTOR_SEL) ?? null;
+            ancestorCache.set(el, hit);
+            return hit;
+        };
+
         for (const m of records) {
             const raw = m.target;
             const el = raw && raw.nodeType === 1 ? raw : raw?.parentElement;
             if (!el) continue;
 
-            // 忽略我们自己叠加层内部产生的变更，杜绝自触发循环
-            if (
-                el.classList?.contains(HZ_CLASS) ||
-                el.classList?.contains(PBAR_FX_CLASS) ||
-                el.classList?.contains(PBAR_TIP_CLASS) ||
-                el.classList?.contains(SUMMARY_COMPACT_CLASS) ||
-                el.closest?.(`.${HZ_CLASS}, .${PBAR_FX_CLASS}, .${SUMMARY_COMPACT_CLASS}`)
-            ) {
-                continue;
+            // 虚拟成就列表容器内的变动（上下滚动挂载/卸载行）直接 O(1) 跳过
+            const cl = el.classList;
+            if (cl?.contains(ACH_TABLE_CLASS) || cl?.contains(ACH_ROW_CLASS)) continue;
+
+            const ancestor = findRelevantAncestor(el);
+            if (ancestor) {
+                const acl = ancestor.classList;
+                if (
+                    acl.contains(HZ_CLASS) ||
+                    acl.contains(PBAR_FX_CLASS) ||
+                    acl.contains(SUMMARY_COMPACT_CLASS) ||
+                    acl.contains(ACH_TABLE_CLASS) ||
+                    acl.contains(ALBUM_ROOT_CLASS) ||
+                    acl.contains(BORROW_ROOT_CLASS) ||
+                    acl.contains(EXPORT_ROOT_CLASS) ||
+                    acl.contains(PETS_ROOT_CLASS)
+                ) {
+                    continue;
+                }
             }
 
             if (m.type === 'attributes') {
                 if (m.attributeName === 'class') {
-                    if (el.classList?.contains(PILL_CLASS)) queue(el);
-                    const hdr = el.closest?.(`.${GP_HIGHLIGHT_CLASS}, .${DETAIL_HEADING_CLASS}`);
-                    if (hdr) queueHeader(hdr);
-                    const mn = el.closest?.(`.${MINI_ACH_CLASS}`);
-                    if (mn) queueMini(mn);
+                    if (ancestor) {
+                        const acl = ancestor.classList;
+                        if (acl.contains(PILL_CLASS)) queue(ancestor);
+                        else if (acl.contains(GP_HIGHLIGHT_CLASS) || acl.contains(DETAIL_HEADING_CLASS)) queueHeader(ancestor);
+                        else if (acl.contains(MINI_ACH_CLASS)) queueMini(ancestor);
+                    }
                 } else if (m.attributeName === 'src' && el.tagName === 'IMG') {
                     // 虚拟滚动复用同一个 100% 卡片槽位时，封面 src 变化会触发重新判定 appid / allSets
                     const card = el.closest?.(`.${CARD_CLASS}`);
@@ -596,44 +788,29 @@ export function observeLibraryDocument(doc) {
             }
 
             if (m.type === 'characterData') {
-                if (el.classList?.contains(SHORT_TEXT_CLASS) || el.classList?.contains(FULL_TEXT_CLASS)) {
-                    const pill = el.closest?.(`.${PILL_CLASS}`);
-                    if (pill) queue(pill);
-                } else if (el.classList?.contains(PILL_CLASS)) {
-                    queue(el);
-                } else if (el.closest) {
-                    const hdr = el.closest(`.${GP_HIGHLIGHT_CLASS}, .${DETAIL_HEADING_CLASS}`);
-                    if (hdr) queueHeader(hdr);
-                    const mn = el.closest(`.${MINI_ACH_CLASS}`);
-                    if (mn) queueMini(mn);
+                if (ancestor) {
+                    const acl = ancestor.classList;
+                    if (acl.contains(PILL_CLASS)) queue(ancestor);
+                    else if (acl.contains(GP_HIGHLIGHT_CLASS) || acl.contains(DETAIL_HEADING_CLASS)) queueHeader(ancestor);
+                    else if (acl.contains(MINI_ACH_CLASS)) queueMini(ancestor);
                 }
                 continue;
             }
 
             if (m.type === 'childList') {
-                if (el.classList?.contains(PILL_CLASS)) {
-                    queue(el);
-                } else if (el.closest) {
-                    const ancestorPill = el.closest(`.${PILL_CLASS}`);
-                    if (ancestorPill) queue(ancestorPill);
-                    const hdr = el.closest(`.${GP_HIGHLIGHT_CLASS}, .${DETAIL_HEADING_CLASS}`);
-                    if (hdr) queueHeader(hdr);
-                    const mn = el.closest(`.${MINI_ACH_CLASS}`);
-                    if (mn) queueMini(mn);
+                if (ancestor) {
+                    const acl = ancestor.classList;
+                    if (acl.contains(PILL_CLASS)) queue(ancestor);
+                    else if (acl.contains(GP_HIGHLIGHT_CLASS) || acl.contains(DETAIL_HEADING_CLASS)) queueHeader(ancestor);
+                    else if (acl.contains(MINI_ACH_CLASS)) queueMini(ancestor);
                 }
 
                 for (const node of m.addedNodes) queueSubtree(node);
             }
         }
 
-        for (const pill of batch) {
-            if (pill.isConnected) hydrateHorizonPill(pill, doc);
-        }
-        for (const hdr of headerBatch) {
-            if (hdr.isConnected) hydrateGameAchHeader(hdr, doc);
-        }
-        for (const mn of miniBatch) {
-            if (mn.isConnected) hydrateMiniAchievements(mn);
+        if (pendingPills.size > 0 || pendingHeaders.size > 0 || pendingMinis.size > 0) {
+            scheduleFlush();
         }
     });
 

@@ -9,6 +9,7 @@ import { getThemeOption } from './env.js';
 import { ALBUM_STYLES, readReading, TARGET_MAX, TARGET_MIN, TARGET_STEP, TREE_FEATURE, writeReading } from './reading.js';
 import { copyText } from './clipboard.js';
 import { openAccountsDialog } from './accountsui.js';
+import { openHiddenCardsDialog } from './hiddencards.js';
 import { STR } from './strings.js';
 
 function el(doc, tag, className, { text = null, attrs = null } = {}) {
@@ -92,6 +93,14 @@ export function openReadingSettings(host, { onClose = null, diagnostics = null, 
             STR.reading.badgeLineLabel,
             STR.reading.badgeLineDesc,
             makeSwitch(STR.reading.badgeLineLabel, prefs.badgeLine, (next) => writeReading({ badgeLine: next })),
+        ),
+    );
+
+    rows.append(
+        row(
+            STR.reading.customCoversLabel,
+            STR.reading.customCoversDesc,
+            makeSwitch(STR.reading.customCoversLabel, prefs.customCovers, (next) => writeReading({ customCovers: next })),
         ),
     );
 
@@ -187,6 +196,16 @@ export function openReadingSettings(host, { onClose = null, diagnostics = null, 
         rows.append(row(STR.reading.extraLabel, STR.reading.extraDesc, scan));
     }
 
+    // 隐藏卡片管理：复用导出选卡面板的搜索与年份筛选
+    const hiddenButton = el(doc, 'button', 'ac-set__done', {
+        text: STR.reading.hiddenButton,
+        attrs: { type: 'button' },
+    });
+    hiddenButton.addEventListener('click', () => {
+        openHiddenCardsDialog(host);
+    });
+    rows.append(row(STR.reading.hiddenLabel, STR.reading.hiddenDesc, hiddenButton));
+
     // 多账号合并：来源管理单独开一个对话框，阅读设置本身保持轻量
     const accountsButton = el(doc, 'button', 'ac-set__done', {
         text: STR.reading.accountsButton,
@@ -249,8 +268,8 @@ export function openReadingSettings(host, { onClose = null, diagnostics = null, 
 
     function onKeyDown(event) {
         if (event.defaultPrevented) return;
-        // 多账号管理叠加在本面板之上：Esc 归它，别把下面的设置一起关掉
-        if (host.querySelector('.ac-acc')) return;
+        // 多账号管理 / 隐藏卡片叠加在本面板之上：Esc 归它，别把下面的设置一起关掉
+        if (host.querySelector('.ac-acc, .ac-hidden')) return;
         if (event.key !== 'Escape') return;
         event.preventDefault();
         event.stopPropagation();

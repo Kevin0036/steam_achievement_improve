@@ -22,6 +22,7 @@ import * as data from './datasource.js';
 import * as cache from './cache.js';
 import * as accounts from './accounts.js';
 import {
+    applyCustomArtToCard,
     applySetsToCard,
     availableSortKeys,
     buildArt,
@@ -113,6 +114,9 @@ function initialState() {
         dates: { enabled: true, running: false, done: 0, total: 0, ok: 0, failed: 0, unavailable: new Set() },
         /** 手动补日期的修订号：每次改一张手动日期 +1，展示层据此在补日期期间也重排 */
         manualRevision: 0,
+        /** 用户手动隐藏的卡片 appid 列表与修订号（仅影响展示、导出与借阅，不丢本地数据） */
+        hiddenAppids: [],
+        hiddenRevision: 0,
         /** 新收录、还没播入册动画的游戏；ready = 它们的完成日期已经有结果（拿到或确定拿不到） */
         intro: { appids: [], ready: false },
         /**
@@ -168,6 +172,64 @@ let manualDates = new Map();
 /** appid → 分钟；和手动日期一样，load() 时读入、set / clear 时就地维护 */
 let manualTimes = new Map();
 
+/** 用户隐藏的卡片 appid 集合（按账号隔离，保存在 cache.readHidden） */
+let hiddenAppids = new Set();
+let hiddenLoaded = false;
+
+function syncHiddenFromCache() {
+    ensureAccountScope();
+    hiddenAppids = cache.readHidden();
+    hiddenLoaded = true;
+    return hiddenAppids;
+}
+
+/** @returns {Set<number>} 当前账号的隐藏卡片 appid 集合副本 */
+export function getHiddenAppids() {
+    if (!hiddenLoaded) syncHiddenFromCache();
+    return new Set(hiddenAppids);
+}
+
+/** 供借阅室 / 外部调用读取未隐藏的当前卡片列表 */
+export function getVisibleCards() {
+    const hidden = getHiddenAppids();
+    if (hidden.size === 0) return state.cards;
+    return state.cards.filter((card) => !hidden.has(card.appid));
+}
+
+/** 供隐藏卡片管理面板读取全量卡片（还没打开过卡包时，从本地派生缓存兜底） */
+export function getAllCards() {
+    ensureAccountScope();
+    if (state.cards.length > 0) return state.cards;
+    const cached = cache.readState();
+    return Array.isArray(cached?.cards) ? cached.cards : [];
+}
+
+/**
+ * 批量保存隐藏卡片集合，立即通知卡册重排与统计更新。
+ * @param {Iterable<number>} appids
+ * @returns {number[]} 规范化后的隐藏 appid 列表
+ */
+export function setHiddenAppids(appids) {
+    ensureAccountScope();
+    const nextSet = new Set(
+        [...(appids ?? [])].map(Number).filter((id) => Number.isInteger(id) && id > 0),
+    );
+    const list = [...nextSet].sort((a, b) => a - b);
+    hiddenAppids = nextSet;
+    hiddenLoaded = true;
+    cache.writeHidden(list);
+    setState(
+        {
+            hiddenAppids: list,
+            hiddenRevision: (state.hiddenRevision ?? 0) + 1,
+        },
+        null,
+        'hidden',
+    );
+    out.log(`隐藏卡片已更新：共隐藏 ${list.length} 张`);
+    return list;
+}
+
 /**
  * 手动日期优先级最高：接口取不到日期的卡（家庭共享移除等）靠它进入时间排序和年份页。
  * 同时清掉缓存里已经被用户撤销、但 state 快照还没重写时残留的旧手动日期。
@@ -206,6 +268,24 @@ function applyManualTimes(cards) {
         }
         return card;
     });
+    return changed ? next : cards;
+}
+
+/** 用客户端当前 appStore 实时刷新所有本账号卡片的本地自定义封面（缓存首屏和重新打开卡包都能 0ms 同步） */
+function applyLiveCustomArt(cards) {
+    let changed = false;
+    let customCount = 0;
+    const next = cards.map((card) => {
+        if (!card || card.source === 'external') return card;
+        const overview = data.getOverview(card.appid);
+        if (!overview) return card;
+        const customArt = data.getCustomArt(overview);
+        if (customArt) customCount += 1;
+        const updated = applyCustomArtToCard(card, customArt);
+        if (updated !== card) changed = true;
+        return updated;
+    });
+    if (changed && customCount > 0) out.log(`本地自定义封面：已实时同步 ${customCount} 款游戏`);
     return changed ? next : cards;
 }
 
@@ -267,6 +347,7 @@ function assemble() {
                 appid,
                 overview,
                 libraryAssets: data.getLibraryAssets(appid),
+                customArt: data.getCustomArt(overview),
                 progress,
                 completedAt: null, // 稍后由日期补全流程填
                 catalogueIndex: catalogue.get(appid) ?? null,
@@ -293,6 +374,7 @@ function assemble() {
                 appid,
                 overview,
                 libraryAssets: data.getLibraryAssets(appid),
+                customArt: data.getCustomArt(overview),
                 progress,
                 completedAt: null,
                 catalogueIndex: catalogue.get(appid) ?? null,
@@ -313,6 +395,7 @@ function assemble() {
             appid,
             overview,
             libraryAssets: data.getLibraryAssets(appid),
+            customArt: data.getCustomArt(overview),
             progress,
             completedAt: null,
             catalogueIndex: catalogue.get(appid) ?? null,
@@ -827,17 +910,21 @@ export async function load({ silent = false } = {}) {
     syncing = true;
     manualDates = cache.readManualDates();
     manualTimes = cache.readManualTimes();
+    const hiddenList = [...syncHiddenFromCache()].sort((a, b) => a - b);
+    if (JSON.stringify(state.hiddenAppids) !== JSON.stringify(hiddenList)) {
+        state = { ...state, hiddenAppids: hiddenList };
+    }
     failures = cache.readFailures();
     // 上次给你看的那一册：徽章翻新时，翻新前的游玩时长从这里取；它的保存时间就是你上次看册子的时候
     const previous = cache.readState();
     const previousCards = new Map((previous?.cards ?? []).map((card) => [card.appid, card]));
     const lastSeenAt = previous?.savedAt ?? 0;
 
-    // 1) 先上本地派生缓存，让首屏立刻有东西
+    // 1) 先上本地派生缓存，让首屏立刻有东西（同时用 appStore 实时校准本地自定义封面，老游戏换图立刻生效）
     if (!silent) {
         const cached = cache.readState();
         if (cached && cached.cards.length > 0) {
-            const ownCards = applyManualTimes(applyManualDates(cached.cards));
+            const ownCards = applyLiveCustomArt(applyManualTimes(applyManualDates(cached.cards)));
             const cachedCards = mergedCards(ownCards);
             setState(
                 {
@@ -861,7 +948,9 @@ export async function load({ silent = false } = {}) {
             setState({ phase: 'loading', error: null }, null, 'loading');
         }
     } else {
-        setState({ syncing: true });
+        // 再次打开卡包（silent 模式）：立刻校准一次本地自定义封面，无需等后台复核结束
+        const refreshed = applyLiveCustomArt(state.cards);
+        setState(refreshed !== state.cards ? { syncing: true, cards: refreshed } : { syncing: true });
     }
 
     refreshExternalAccounts(accountId, isCurrent);
@@ -1112,7 +1201,8 @@ function startCachedMetadata(cards, dates, isCurrent) {
                 continue;
             }
             clearFailure('art', card.appid);
-            const art = buildArt(card.appid, data.getOverview(card.appid), assets);
+            const overview = data.getOverview(card.appid);
+            const art = buildArt(card.appid, overview, assets, data.getCustomArt(overview));
             const current = state.cards.find((c) => c.appid === card.appid);
             if (current && JSON.stringify(current.art) !== JSON.stringify(art)) patchCard(card.appid, { art });
         }
@@ -1818,6 +1908,8 @@ export function dispose() {
     resolvedNames.clear();
     manualDates = new Map();
     manualTimes = new Map();
+    hiddenAppids = new Set();
+    hiddenLoaded = false;
     failures.clear();
     settled.clear();
     dateUnavailable.clear();

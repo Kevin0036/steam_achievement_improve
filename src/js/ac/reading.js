@@ -67,7 +67,8 @@ export function readReading() {
     const album = normalizeAlbum(saved.album ?? getThemeOption('册子风格', ALBUM_DEFAULT));
     const introSound = asBool(saved.introSound) ?? asBool(getThemeOption('入册音效', '开启')) ?? true;
     const badgeLine = asBool(saved.badgeLine) ?? asBool(getThemeOption('徽章立体内线', '开启')) ?? true;
-    return { tabs, tree, target, album, introSound, badgeLine };
+    const customCovers = asBool(saved.customCovers) ?? asBool(getThemeOption('使用库中自定义封面', '开启')) ?? true;
+    return { tabs, tree, target, album, introSound, badgeLine, customCovers };
 }
 
 /**
@@ -91,6 +92,7 @@ export function writeReading(patch) {
         album: patch.album === undefined ? current.album : normalizeAlbum(patch.album),
         introSound: asBool(patch.introSound) ?? current.introSound,
         badgeLine: asBool(patch.badgeLine) ?? current.badgeLine,
+        customCovers: asBool(patch.customCovers) ?? current.customCovers,
     };
     try {
         localStorage.setItem(KEY, JSON.stringify(next));

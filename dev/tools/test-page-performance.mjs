@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import STR from '../../millennium/themes/AchievementCollection/src/js/ac/strings.js';
 import { createCardView, createYearSnapshot, sameYearSnapshot } from '../../millennium/themes/AchievementCollection/src/js/ac/view.js';
-import { cardBeforeUpgrade } from '../../millennium/themes/AchievementCollection/src/js/ac/model.js';
+import { cardBeforeUpgrade, stripCustomArt } from '../../millennium/themes/AchievementCollection/src/js/ac/model.js';
 
 const source = readFileSync(new URL('../../millennium/themes/AchievementCollection/src/js/ac/page.js', import.meta.url), 'utf8')
     .replace(/^import [\s\S]*?;\r?$/gm, '').replace(/^export /gm, '');
@@ -47,12 +47,12 @@ function harness({ binding = 'newest', running = false, options: extraOptions = 
             introduce(cards, ids) { this.cards = cards.slice(); this.intros.push(ids); return new Promise(resolve => { this.completeIntro = resolve; }); },
             upgrades: [],
             upgrade(cards, changes) { this.cards = cards.slice(); this.upgrades.push(changes.map(c => c.appid)); return new Promise(resolve => { this.completeUpgrade = resolve; }); } }; books.push(book); return book; },
-        openExportDialog() {}, markOnboardingSeen() { seenGuide = true; }, shouldShowOnboarding: () => !seenGuide, showOnboarding() { return { destroy() {} }; },
+        openExportDialog() {}, openHiddenCardsDialog() {}, markOnboardingSeen() { seenGuide = true; }, shouldShowOnboarding: () => !seenGuide, showOnboarding() { return { destroy() {} }; },
         markTreeNoticeSeen() {}, shouldShowTreeNotice: () => false, showTreeNotice() {},
         readReading: () => ({ ...reading }), applyBadgeLine() {}, TREE_FEATURE: treeFeature, openReadingSettings() {},
         yearKeyOf: card => { yearReads++; return card.completedAt; },
         sortCards: cards => { sorts++; return [...cards].sort((a, b) => (b.completedAt ?? 0) - (a.completedAt ?? 0)); },
-        createCardView, createYearSnapshot, sameYearSnapshot, cardBeforeUpgrade, tagged: () => ({ log() {} }), STR };
+        createCardView, createYearSnapshot, sameYearSnapshot, cardBeforeUpgrade, stripCustomArt, tagged: () => ({ log() {} }), STR };
     const Page = new Function(...Object.keys(deps), source + '\nreturn Page;')(...Object.values(deps));
     function render(patch = {}) { state = { ...state, ...patch }; listener?.(); cursor = 0; effects = []; classes = []; Page(); for (const effect of effects) effect(); }
     return { render, books, introduced, upgraded, setOptions: patch => Object.assign(options, patch), get state() { return state; },
@@ -295,4 +295,38 @@ test('update prompt waits for the badge upgrade too', async () => {
     await new Promise(resolve => setTimeout(resolve, 0));
     h.render();
     assert.equal(h.opens(), 1);
+});
+
+test('hidden cards are excluded from the book and restored when unhidden', () => {
+    const h = harness();
+    h.render({ hiddenAppids: [1], hiddenRevision: 1 });
+    assert.deepEqual(h.books[0].initialCards.map(c => c.appid), [2]);
+    h.render({ hiddenAppids: [], hiddenRevision: 2 });
+    assert.deepEqual(h.books[0].replacements.at(-1)?.map(c => c.appid), [2, 1]);
+});
+
+test('customCovers toggle strips /customimages/ URLs when turned off', () => {
+    const reading = { tabs: true, tree: false, target: 15, customCovers: true };
+    const h = harness({ reading });
+    const cards = [
+        {
+            appid: 1,
+            name: 'A',
+            completedAt: 2023,
+            art: {
+                capsule: ['/customimages/1p.png?v=123', 'https://shared.steamstatic.com/store_item_assets/steam/apps/1/library_600x900.jpg'],
+                hero: ['/customimages/1_hero.jpg?v=123', 'https://shared.steamstatic.com/store_item_assets/steam/apps/1/library_hero.jpg'],
+                header: [],
+                logo: [],
+            },
+        },
+    ];
+    h.render({ cards });
+    assert.equal(h.books[0].initialCards[0].art.capsule[0], '/customimages/1p.png?v=123');
+
+    reading.customCovers = false;
+    h.render({ cards });
+    assert.equal(h.books.length, 2);
+    assert.equal(h.books[1].initialCards[0].art.capsule[0].startsWith('https://shared.steamstatic.com/'), true);
+    assert.equal(h.books[1].initialCards[0].art.hero[0].startsWith('https://shared.steamstatic.com/'), true);
 });

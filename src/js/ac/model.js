@@ -458,6 +458,7 @@ export function buildCard({
     appid,
     overview,
     libraryAssets = null,
+    customArt = null,
     progress,
     completedAt = null,
     catalogueIndex = null,
@@ -475,8 +476,8 @@ export function buildCard({
         name: displayName || `App ${appid}`,
         nameMissing: !displayName,
 
-        // 美术资源：优先 app overview 里的覆盖文件名，缺省时退回固定文件名
-        art: buildArt(appid, overview, libraryAssets),
+        // 美术资源：优先本地自定义库封面与 app overview 覆盖文件名，缺省时退回固定文件名
+        art: buildArt(appid, overview, libraryAssets, customArt),
 
         unlocked: Number.isFinite(progress?.unlocked) ? progress.unlocked : null,
         total: Number.isFinite(progress?.total) ? progress.total : null,
@@ -507,18 +508,72 @@ export function buildCard({
 
 const ART_BASE = 'https://shared.steamstatic.com/store_item_assets/steam/apps/';
 
+/** 判断图片地址是否为 Steam 客户端本机自定义库封面（`/customimages/...`） */
+export function isCustomArtUrl(url) {
+    return typeof url === 'string' && url.startsWith('/customimages/');
+}
+
+/** 关闭「使用库中自定义封面」时，从卡片 art 中剥离本地 /customimages/ 候选（无自定义图时原样返回） */
+export function stripCustomArt(card) {
+    const art = card?.art;
+    if (!art || typeof art !== 'object') return card;
+    let changed = false;
+    const nextArt = {};
+    for (const slot of ['hero', 'capsule', 'header', 'logo']) {
+        const list = art[slot];
+        if (!Array.isArray(list)) {
+            if (list !== undefined) nextArt[slot] = list;
+            continue;
+        }
+        const filtered = list.filter((url) => !isCustomArtUrl(url));
+        if (filtered.length !== list.length) changed = true;
+        nextArt[slot] = filtered;
+    }
+    return changed ? { ...card, art: nextArt } : card;
+}
+
+/** 把最新的本地自定义封面合并到已有卡片上（保留官方候选链，替换旧 /customimages/ 项，无变化时原样返回） */
+export function applyCustomArtToCard(card, customArt = null) {
+    const art = card?.art;
+    if (!art || typeof art !== 'object') return card;
+    const customHero = Array.isArray(customArt?.hero) ? customArt.hero.filter(isCustomArtUrl) : [];
+    const customCapsule = Array.isArray(customArt?.capsule) ? customArt.capsule.filter(isCustomArtUrl) : [];
+    const customHeader = Array.isArray(customArt?.header) ? customArt.header.filter(isCustomArtUrl) : [];
+    const customLogo = Array.isArray(customArt?.logo) ? customArt.logo.filter(isCustomArtUrl) : [];
+
+    // 严格按 Steam 自定义素材槽位一一对应：自定义背景(_hero) → 卡片正面；自定义封面(p) → 卡片背面；
+    // 自定义宽封面 → header；自定义徽标(_logo) → logo。
+    const prefix = {
+        hero: dedupe([...customHero]),
+        capsule: dedupe([...customCapsule]),
+        header: dedupe([...customHeader]),
+        logo: dedupe([...customLogo]),
+    };
+
+    let changed = false;
+    const nextArt = {};
+    for (const slot of ['hero', 'capsule', 'header', 'logo']) {
+        const prev = Array.isArray(art[slot]) ? art[slot] : [];
+        const official = prev.filter((url) => !isCustomArtUrl(url));
+        const next = dedupe([...prefix[slot], ...official]);
+        if (next.length !== prev.length || next.some((u, idx) => u !== prev[idx])) changed = true;
+        nextArt[slot] = next;
+    }
+    return changed ? { ...card, art: nextArt } : card;
+}
+
 /**
  * 美术资源：每一项都是**候选地址链**，前面的加载失败就换下一个
  * （见 cardview.js 的 artImage）。
  *
  * 顺序照着 Steam 自己的做法来 —— 客户端渲染库里的封面时用的是
+ *   BuildCustomAssetURL        → `/customimages/<appid><后缀>.<ext>?v=<自定义修改时间>`（本地自定义封面）
  *   BuildCachedLibraryAssetURL → `/assets/<appid>/<文件名>?c=<本地缓存版本>`
  *   BuildLibraryAssetURL       → `…/store_item_assets/steam/apps/<appid>/<文件名>?t=<上架时间>`
- * 页面本身就跑在 steamloopback.host 上，所以 `/assets/...` 是**同源直取客户端本地图片缓存**：
- * 快、离线可用，而且新上架游戏在 CDN 上还没有的那些图它也有。
- * 文件名优先用 appStore 给的真实文件名，再退回约定俗成的固定名。
+ * 页面本身就跑在 steamloopback.host 上，所以 `/customimages/...` 与 `/assets/...` 都是**同源直取客户端本地图片**：
+ * 快、离线可用，且 share.js 会自动剔除非官方 CDN 地址，借阅室始终只用原游戏官方图片。
  */
-export function buildArt(appid, overview, libraryAssets) {
+export function buildArt(appid, overview, libraryAssets, customArt = null) {
     const cache = Number.isFinite(overview?.local_cache_version) ? overview.local_cache_version : 0;
     const mtime = Number.isFinite(overview?.rt_store_asset_mtime) ? overview.rt_store_asset_mtime : 0;
     const heroFile = sanitizeAssetPath(libraryAssets?.strHeroImage) || 'library_hero.jpg';
@@ -532,9 +587,15 @@ export function buildArt(appid, overview, libraryAssets) {
     const local = (file) => `/assets/${appid}/${file}?c=${cache}`;
     const legacy = (file) => `/assets/${appid}_${file}?c=${cache}`;
     const cdn = (file) => `${ART_BASE}${appid}/${file}?t=${mtime}`;
+    const customOf = (slot) => (Array.isArray(customArt?.[slot]) ? customArt[slot].filter(isCustomArtUrl) : []);
+    const customHero = customOf('hero');
+    const customCapsule = customOf('capsule');
+    const customHeader = customOf('header');
+    const customLogo = customOf('logo');
 
     return {
         hero: dedupe([
+            ...customHero,
             local(heroFile),
             legacy('library_hero.jpg'),
             cdn(heroFile),
@@ -544,6 +605,7 @@ export function buildArt(appid, overview, libraryAssets) {
             cdn('library_header.jpg'),
         ]),
         capsule: dedupe([
+            ...customCapsule,
             local(capsuleFile),
             local('library_600x900.jpg'),
             local('library_capsule.jpg'),
@@ -553,6 +615,7 @@ export function buildArt(appid, overview, libraryAssets) {
             cdn('library_capsule.jpg'),
         ]),
         header: dedupe([
+            ...customHeader,
             local(headerFile),
             ...(headerFile.includes('/') ? [] : [legacy(headerFile)]),
             cdn(headerFile),
@@ -560,7 +623,7 @@ export function buildArt(appid, overview, libraryAssets) {
             cdn('header.jpg'),
         ]),
         // 库里叠在主视觉上的透明标志（年份页的横幅用）
-        logo: dedupe([local(logoFile), cdn(logoFile), local('logo.png'), cdn('logo.png')]),
+        logo: dedupe([...customLogo, local(logoFile), cdn(logoFile), local('logo.png'), cdn('logo.png')]),
     };
 }
 

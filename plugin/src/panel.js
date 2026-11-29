@@ -1,22 +1,24 @@
 /**
- * Millennium 侧栏 / 快速访问里的插件面板：卡包设置 + 发布页入口。
+ * Millennium 侧栏 / 快速访问里的插件面板：分层级折叠设置 + 印刷导出 + 更新反馈。
  *
- * 卡包本体仍然走同一份 Page/book 代码；这个面板只负责插件独有的几件事：
- *   · 没有主题 Conditions 时，给五个卡包选项提供入口；
- *   · 打开 GitHub 发布页（版本说明与安装包）；
- *   · 手动检查 / 安装插件更新。
+ * 按功能分为 5 个可折叠分组，常用项默认展开、低频管理与工具默认收起，
+ * 从属于父开关的二级选项（如「年份特殊页 → 书口年份索引」）以树形缩进呈现。
  */
 
 import { ensureNodeStyles, isOurThemeActive } from '../../src/js/ac/env.js';
 import { getMountStatus, openCardPack } from '../../src/js/ac/mount.js';
 import { clearAllManualEntries, getDiagnostics } from '../../src/js/ac/store.js';
 import { openAccountsDialog } from '../../src/js/ac/accountsui.js';
+import { openHiddenCardsDialog } from '../../src/js/ac/hiddencards.js';
 import { copyText } from '../../src/js/ac/clipboard.js';
 import { ALBUM_STYLES, TREE_FEATURE } from '../../src/js/ac/reading.js';
 import { OPTIONS, readOptions, writeOptions, resetOptions } from './settings.js';
 import { openReleasesPage } from './release.js';
 import { checkNow } from './update.js';
 import { PLUGIN_VERSION as VERSION } from './mode.js';
+
+const ALBUM_NAME = Object.fromEntries(ALBUM_STYLES.map((item) => [item.id, item.name]));
+const GROUP_IDS = ['layout', 'visual', 'data', 'export', 'about'];
 
 function row(React, label, hint, control, tag = null, modifier = null) {
     return React.createElement(
@@ -103,12 +105,50 @@ function rangeRow(React, label, hint, value, onChange, disabled) {
     );
 }
 
+/** 可折叠的功能分组卡片 */
+function groupBox(React, { id, title, summary, count, open, onToggle, children }) {
+    const h = React.createElement;
+    return h(
+        'section',
+        { className: `ac-plugin-group${open ? ' is-open' : ''}`, 'data-group': id },
+        h(
+            'button',
+            {
+                type: 'button',
+                className: 'ac-plugin-group__head',
+                'aria-expanded': open ? 'true' : 'false',
+                onClick: onToggle,
+            },
+            h(
+                'span',
+                { className: 'ac-plugin-group__meta' },
+                h(
+                    'span',
+                    { className: 'ac-plugin-group__title' },
+                    title,
+                    count != null ? h('span', { className: 'ac-plugin-group__count' }, `${count} 项`) : null,
+                ),
+                summary ? h('span', { className: 'ac-plugin-group__summary' }, summary) : null,
+            ),
+            h('span', { className: 'ac-plugin-group__chev', 'aria-hidden': 'true' }, '▾'),
+        ),
+        h('div', { className: 'ac-plugin-group__body', hidden: !open }, ...children),
+    );
+}
+
 function buildPanelComponent(React) {
     const h = React.createElement;
 
     return function AchievementCollectionPanel() {
         const [options, setOptions] = React.useState(() => readOptions());
         const [mount, setMount] = React.useState(() => getMountStatus());
+        const [openGroups, setOpenGroups] = React.useState(() => ({
+            layout: true,
+            visual: true,
+            data: false,
+            export: false,
+            about: false,
+        }));
         const [openMessage, setOpenMessage] = React.useState('');
         const [dateMessage, setDateMessage] = React.useState('');
         const [extraMessage, setExtraMessage] = React.useState('');
@@ -131,6 +171,16 @@ function buildPanelComponent(React) {
 
         const patch = (key, value) => {
             setOptions(writeOptions({ [key]: value }));
+        };
+
+        const toggleGroup = (id) => {
+            setOpenGroups((prev) => ({ ...prev, [id]: !prev[id] }));
+        };
+
+        const allExpanded = GROUP_IDS.every((id) => openGroups[id]);
+        const toggleAllGroups = () => {
+            const next = !allExpanded;
+            setOpenGroups(Object.fromEntries(GROUP_IDS.map((id) => [id, next])));
         };
 
         const requestExport = () => {
@@ -200,6 +250,10 @@ function buildPanelComponent(React) {
             return '正在等待 Steam 库加载…';
         })();
 
+        const yearPagesOn = options[OPTIONS.yearPages] === '开启';
+        const layoutSummary = `${options[OPTIONS.perPage]} 张/页 · ${options[OPTIONS.binding]} · ${ALBUM_NAME[options[OPTIONS.album]] ?? '方格黑卡'}`;
+        const visualSummary = `自定义封面${options[OPTIONS.customCovers] !== '关闭' ? '开' : '关'} · 桌宠${options[OPTIONS.bottomPets] !== '关闭' ? '开' : '关'}`;
+
         return h(
             'div',
             { className: 'ac-plugin-panel', 'data-ac': 'plugin-panel', ref: rootRef },
@@ -211,7 +265,7 @@ function buildPanelComponent(React) {
                 h(
                     'p',
                     { className: 'ac-set__desc' },
-                    '卡包选项、印刷素材与版本更新都在这里；改动立即生效，并保存在本机。',
+                    '选项已按功能分组，点击标题可展开或收起；改动立即生效，并保存在本机。',
                 ),
             ),
             h(
@@ -222,243 +276,13 @@ function buildPanelComponent(React) {
             ),
             h(
                 'div',
-                { className: 'ac-plugin-section' },
-                h('h3', { className: 'ac-plugin-section__title' }, '卡包设置'),
-                themeActive
-                    ? h(
-                          'div',
-                          { className: 'ac-plugin-note' },
-                          '当前由主题版的设置页接管。想在这里调整，请先在 Millennium 设置里换用其他主题。',
-                      )
-                    : null,
-                row(
-                    React,
-                    '单页卡片数量',
-                    '四张一页会等比缩小卡片，不改变卡片样式。',
-                    select(
-                        React,
-                        options[OPTIONS.perPage],
-                        [
-                            ['1', '1 张'],
-                            ['4', '4 张'],
-                        ],
-                        (value) => patch(OPTIONS.perPage, value),
-                        themeActive,
-                    ),
-                    null,
-                    'ac-plugin-row--select',
-                ),
-                row(
-                    React,
-                    '装订方式',
-                    '顺序入册会保留旧卡的位置，新卡接在最后。',
-                    select(
-                        React,
-                        options[OPTIONS.binding],
-                        [
-                            ['最新优先', '最新优先'],
-                            ['顺序入册', '顺序入册'],
-                        ],
-                        (value) => patch(OPTIONS.binding, value),
-                        themeActive,
-                    ),
-                    null,
-                    'ac-plugin-row--select',
-                ),
-                row(
-                    React,
-                    '扉页统计',
-                    '扉页头像下方的收藏卡 / 金杯 / 银杯合计。',
-                    toggle(
-                        React,
-                        '扉页统计',
-                        options[OPTIONS.stats] === '开启',
-                        (checked) => patch(OPTIONS.stats, checked ? '开启' : '关闭'),
-                        themeActive,
-                    ),
-                ),
-                row(
-                    React,
-                    '册子风格',
-                    '换一本册子的纸张、书皮和边框，立即生效。借阅给朋友时仍显示原版。',
-                    select(
-                        React,
-                        options[OPTIONS.album],
-                        ALBUM_STYLES.map((item) => [item.id, item.name]),
-                        (value) => patch(OPTIONS.album, value),
-                        themeActive,
-                    ),
-                    null,
-                    'ac-plugin-row--select',
-                ),
-                row(
-                    React,
-                    '年份特殊页',
-                    '按完成年份分组，每年开头插入四页：月份足迹、年份页、年度最爱和本年目录。',
-                    toggle(
-                        React,
-                        '年份特殊页',
-                        options[OPTIONS.yearPages] === '开启',
-                        (checked) => patch(OPTIONS.yearPages, checked ? '开启' : '关闭'),
-                        themeActive,
-                    ),
-                ),
-                row(
-                    React,
-                    '书口年份索引',
-                    '书口露出一列年份标签，点一下直接翻到那一年的年份页。需先开启年份特殊页。',
-                    toggle(
-                        React,
-                        '书口年份索引',
-                        options[OPTIONS.yearIndex] === '开启',
-                        (checked) => patch(OPTIONS.yearIndex, checked ? '开启' : '关闭'),
-                        themeActive || options[OPTIONS.yearPages] !== '开启',
-                    ),
-                ),
-                TREE_FEATURE && row(
-                    React,
-                    '年度之树',
-                    '用一棵随全成就款数生长的树代替月份足迹。需先开启年份特殊页。',
-                    toggle(
-                        React,
-                        '年度之树',
-                        options[OPTIONS.yearTree] === '开启',
-                        (checked) => patch(OPTIONS.yearTree, checked ? '开启' : '关闭'),
-                        themeActive || options[OPTIONS.yearPages] !== '开启',
-                    ),
-                    '实验',
-                ),
-                TREE_FEATURE && rangeRow(
-                    React,
-                    '年度目标',
-                    '树的生长以这个款数为目标；达到后不再长高，超出部分只标「盈枝」。',
-                    options[OPTIONS.yearTarget],
-                    (value) => patch(OPTIONS.yearTarget, value),
-                    themeActive || options[OPTIONS.yearTree] !== '开启',
-                ),
-                row(
-                    React,
-                    '入册音效',
-                    '新卡落进卡槽时的轻声提示。',
-                    toggle(
-                        React,
-                        '入册音效',
-                        options[OPTIONS.introSound] === '开启',
-                        (checked) => patch(OPTIONS.introSound, checked ? '开启' : '关闭'),
-                        themeActive,
-                    ),
-                ),
-                row(
-                    React,
-                    '徽章立体内线',
-                    '徽章星形里沿着金边的那道细斜面线。关闭后彩色直接贴着金边，更简洁。',
-                    toggle(
-                        React,
-                        '徽章立体内线',
-                        options[OPTIONS.badgeLine] === '开启',
-                        (checked) => patch(OPTIONS.badgeLine, checked ? '开启' : '关闭'),
-                        themeActive,
-                    ),
-                ),
-                row(
-                    React,
-                    '读取完成日期',
-                    '关闭后不补全每张卡的完成日期，打开卡包更快。',
-                    toggle(
-                        React,
-                        '读取完成日期',
-                        options[OPTIONS.dates] === 'yes',
-                        (checked) => patch(OPTIONS.dates, checked ? 'yes' : 'no'),
-                        themeActive,
-                    ),
-                ),
-                row(
-                    React,
-                    '底部栏像素桌宠',
-                    '在 Steam 库界面底部「管理下载」长条上缘放两只像素小宠物，随机播日常动画；支持左键戳一戳、长按抚摸、右键投喂与鼠标拖拽（切到商店 / 资料页时自动隐藏休眠）。',
-                    toggle(
-                        React,
-                        '底部栏像素桌宠',
-                        options[OPTIONS.bottomPets] !== '关闭',
-                        (checked) => patch(OPTIONS.bottomPets, checked ? '开启' : '关闭'),
-                        false,
-                    ),
-                    '彩蛋',
-                ),
-                row(
-                    React,
-                    '手动填写',
-                    '手动补的完成日期与时长。清除后，能取到接口数据的游戏会恢复成接口值。',
-                    h(
-                        'button',
-                        {
-                            type: 'button',
-                            className: 'ac-plugin-btn is-ghost',
-                            disabled: themeActive,
-                            onClick: () => {
-                                const count = clearAllManualEntries();
-                                setDateMessage(
-                                    count > 0 ? `已清除 ${count} 张卡的手动填写。` : '当前没有手动填写的内容。',
-                                );
-                            },
-                        },
-                        '清除全部手动填写',
-                    ),
-                    null,
-                    'ac-plugin-row--action',
-                ),
-                dateMessage ? h('div', { className: 'ac-plugin-note' }, dateMessage) : null,
-                row(
-                    React,
-                    '收录库外游戏',
-                    '已经不在库里的游戏（比如被移出家庭共享）不会出现在册子里。扫描玩过的游戏，Steam 确认成就全部解锁后才会自动收录。',
-                    h(
-                        'button',
-                        { type: 'button', className: 'ac-plugin-btn is-ghost', onClick: requestExtraScan },
-                        '扫描库外游戏',
-                    ),
-                    null,
-                    'ac-plugin-row--action',
-                ),
-                extraMessage ? h('div', { className: 'ac-plugin-note' }, extraMessage) : null,
-                row(
-                    React,
-                    '多账号管理',
-                    '把小号等其它账号已经寄出的只读快照并进当前账号；同一款游戏以当前账号的卡为准，外部卡只在本机显示。',
-                    h(
-                        'button',
-                        {
-                            type: 'button',
-                            className: 'ac-plugin-btn is-ghost',
-                            onClick: () => {
-                                const doc = rootRef.current?.ownerDocument ?? document;
-                                openAccountsDialog(rootRef.current ?? doc.body, { mount: doc.body });
-                            },
-                        },
-                        '管理',
-                    ),
-                    null,
-                    'ac-plugin-row--action',
-                ),
-                row(
-                    React,
-                    '新手引导',
-                    '跟着聚光灯重新认一遍翻页、书签、封面取景、月份足迹这些操作。',
-                    h(
-                        'button',
-                        { type: 'button', className: 'ac-plugin-btn is-ghost', onClick: requestOnboarding },
-                        '查看引导',
-                    ),
-                    null,
-                    'ac-plugin-row--action',
-                ),
-                guideMessage ? h('div', { className: 'ac-plugin-note' }, guideMessage) : null,
-                themeActive
-                    ? null
-                    : h(
-                          'div',
-                          { className: 'ac-plugin-actions' },
-                          h(
+                { className: 'ac-plugin-quickbar' },
+                h(
+                    'div',
+                    { className: 'ac-plugin-quickbar__left' },
+                    themeActive
+                        ? null
+                        : h(
                               'button',
                               {
                                   type: 'button',
@@ -470,95 +294,415 @@ function buildPanelComponent(React) {
                               },
                               '打开成就卡包',
                           ),
-                          h(
+                    themeActive
+                        ? null
+                        : h(
                               'button',
                               { type: 'button', className: 'ac-plugin-btn is-ghost', onClick: () => setOptions(resetOptions()) },
                               '恢复默认设置',
                           ),
-                      ),
-                openMessage ? h('div', { className: 'ac-plugin-note is-error' }, openMessage) : null,
+                ),
+                h(
+                    'button',
+                    { type: 'button', className: 'ac-plugin-btn is-ghost', onClick: toggleAllGroups },
+                    allExpanded ? '全部收起' : '全部展开',
+                ),
             ),
+            openMessage ? h('div', { className: 'ac-plugin-note is-error' }, openMessage) : null,
+            themeActive
+                ? h(
+                      'div',
+                      { className: 'ac-plugin-note', style: { marginTop: '10px' } },
+                      '当前由主题版的设置页接管。想在这里调整，请先在 Millennium 设置里换用其他主题。',
+                  )
+                : null,
             h(
                 'div',
-                { className: 'ac-plugin-section' },
-                h('h3', { className: 'ac-plugin-section__title' }, '印刷素材'),
-                h(
-                    'div',
-                    { className: 'ac-plugin-note' },
-                    '导出成就卡片（正反面 + 烫金层）、年度最爱票根和年份页徽章邮票；300 DPI，四周带 3 mm 出血，可直接送印后裁剪。',
-                ),
-                h(
-                    'div',
-                    { className: 'ac-plugin-actions' },
-                    h(
-                        'button',
-                        { type: 'button', className: 'ac-plugin-btn is-primary', onClick: requestExport },
-                        '导出印刷素材',
-                    ),
-                ),
-                exportMessage ? h('div', { className: 'ac-plugin-note is-error' }, exportMessage) : null,
-            ),
-            h(
-                'div',
-                { className: 'ac-plugin-section' },
-                h('h3', { className: 'ac-plugin-section__title' }, '版本与发布'),
-                row(
-                    React,
-                    '插件版本',
-                    '每次进入卡包都会检查更新，有新版时卡册右上角会提醒；也可以在这里手动检查。',
-                    h('span', { className: 'ac-plugin-version' }, `v${VERSION}`),
-                ),
-                h(
-                    'div',
-                    { className: 'ac-plugin-actions' },
-                    h(
-                        'button',
-                        {
-                            type: 'button',
-                            className: 'ac-plugin-btn is-ghost',
-                            onClick: async () => {
-                                setUpdateMessage('正在检查更新…');
-                                const result = await checkNow(rootRef.current);
-                                if (result.status === 'latest') {
-                                    setUpdateMessage(`已是最新版本 v${result.latest}。`);
-                                } else if (result.status === 'restart') {
-                                    setUpdateMessage(`v${result.latest} 已下载，重启 Steam 后生效。`);
-                                } else if (result.status === 'error') {
-                                    setUpdateMessage(result.error || '检查更新失败。');
-                                } else {
-                                    setUpdateMessage('');
-                                }
-                            },
-                        },
-                        '检查更新',
-                    ),
-                    h(
-                        'button',
-                        { type: 'button', className: 'ac-plugin-btn is-ghost', onClick: () => openReleasesPage() },
-                        '打开发布页',
-                    ),
-                ),
-                updateMessage ? h('div', { className: 'ac-plugin-note' }, updateMessage) : null,
-            ),
-            h(
-                'div',
-                { className: 'ac-plugin-section' },
-                h('h3', { className: 'ac-plugin-section__title' }, '问题反馈'),
-                h(
-                    'div',
-                    { className: 'ac-plugin-note' },
-                    '遇到缺卡、数字对不上等问题时，复制这行诊断数据发给开发者：库内款数 / mapCache 条目 / 服务端条目 / 全成就 / total=0 / 无缓存。',
-                ),
-                h(
-                    'div',
-                    { className: 'ac-plugin-actions' },
-                    h(
-                        'button',
-                        { type: 'button', className: 'ac-plugin-btn is-ghost', onClick: requestDiagnostics },
-                        '日志反馈',
-                    ),
-                ),
-                diagMessage ? h('div', { className: 'ac-plugin-note ac-plugin-diag' }, diagMessage) : null,
+                { className: 'ac-plugin-groups' },
+
+                // 1. 册子排版与装订
+                groupBox(React, {
+                    id: 'layout',
+                    title: '册子排版与装订',
+                    summary: layoutSummary,
+                    count: TREE_FEATURE ? 8 : 6,
+                    open: openGroups.layout,
+                    onToggle: () => toggleGroup('layout'),
+                    children: [
+                        row(
+                            React,
+                            '单页卡片数量',
+                            '四张一页会等比缩小卡片，不改变卡片样式。',
+                            select(
+                                React,
+                                options[OPTIONS.perPage],
+                                [
+                                    ['1', '1 张'],
+                                    ['4', '4 张'],
+                                ],
+                                (value) => patch(OPTIONS.perPage, value),
+                                themeActive,
+                            ),
+                            null,
+                            'ac-plugin-row--select',
+                        ),
+                        row(
+                            React,
+                            '装订方式',
+                            '顺序入册会保留旧卡的位置，新卡接在最后。',
+                            select(
+                                React,
+                                options[OPTIONS.binding],
+                                [
+                                    ['最新优先', '最新优先'],
+                                    ['顺序入册', '顺序入册'],
+                                ],
+                                (value) => patch(OPTIONS.binding, value),
+                                themeActive,
+                            ),
+                            null,
+                            'ac-plugin-row--select',
+                        ),
+                        row(
+                            React,
+                            '册子风格',
+                            '换一本册子的纸张、书皮和边框，立即生效。借阅给朋友时仍显示原版。',
+                            select(
+                                React,
+                                options[OPTIONS.album],
+                                ALBUM_STYLES.map((item) => [item.id, item.name]),
+                                (value) => patch(OPTIONS.album, value),
+                                themeActive,
+                            ),
+                            null,
+                            'ac-plugin-row--select',
+                        ),
+                        row(
+                            React,
+                            '扉页统计',
+                            '扉页头像下方的收藏卡 / 金杯 / 银杯合计。',
+                            toggle(
+                                React,
+                                '扉页统计',
+                                options[OPTIONS.stats] === '开启',
+                                (checked) => patch(OPTIONS.stats, checked ? '开启' : '关闭'),
+                                themeActive,
+                            ),
+                        ),
+                        row(
+                            React,
+                            '年份特殊页',
+                            '按完成年份分组，每年开头插入四页：月份足迹、年份页、年度最爱和本年目录。',
+                            toggle(
+                                React,
+                                '年份特殊页',
+                                yearPagesOn,
+                                (checked) => patch(OPTIONS.yearPages, checked ? '开启' : '关闭'),
+                                themeActive,
+                            ),
+                        ),
+                        h(
+                            'div',
+                            { className: `ac-plugin-children${yearPagesOn ? '' : ' is-disabled'}` },
+                            row(
+                                React,
+                                '书口年份索引',
+                                '书口露出一列年份标签，点一下直接翻到那一年的年份页。',
+                                toggle(
+                                    React,
+                                    '书口年份索引',
+                                    options[OPTIONS.yearIndex] === '开启',
+                                    (checked) => patch(OPTIONS.yearIndex, checked ? '开启' : '关闭'),
+                                    themeActive || !yearPagesOn,
+                                ),
+                            ),
+                            TREE_FEATURE
+                                ? row(
+                                      React,
+                                      '年度之树',
+                                      '用一棵随全成就款数生长的树代替月份足迹。',
+                                      toggle(
+                                          React,
+                                          '年度之树',
+                                          options[OPTIONS.yearTree] === '开启',
+                                          (checked) => patch(OPTIONS.yearTree, checked ? '开启' : '关闭'),
+                                          themeActive || !yearPagesOn,
+                                      ),
+                                      '实验',
+                                  )
+                                : null,
+                            TREE_FEATURE
+                                ? rangeRow(
+                                      React,
+                                      '年度目标',
+                                      '树的生长以这个款数为目标；达到后不再长高，超出部分只标「盈枝」。',
+                                      options[OPTIONS.yearTarget],
+                                      (value) => patch(OPTIONS.yearTarget, value),
+                                      themeActive || options[OPTIONS.yearTree] !== '开启',
+                                  )
+                                : null,
+                        ),
+                    ],
+                }),
+
+                // 2. 卡片视觉与桌宠
+                groupBox(React, {
+                    id: 'visual',
+                    title: '卡片视觉与桌宠',
+                    summary: visualSummary,
+                    count: 4,
+                    open: openGroups.visual,
+                    onToggle: () => toggleGroup('visual'),
+                    children: [
+                        row(
+                            React,
+                            '使用库中自定义封面',
+                            '自定义背景用于卡片正面，自定义竖版封面用于卡片背面与缩略图（所有已入册与新入册卡片均即时生效）；借阅室始终保持官方原图，不上传本地图片。',
+                            toggle(
+                                React,
+                                '使用库中自定义封面',
+                                options[OPTIONS.customCovers] !== '关闭',
+                                (checked) => patch(OPTIONS.customCovers, checked ? '开启' : '关闭'),
+                                themeActive,
+                            ),
+                        ),
+                        row(
+                            React,
+                            '徽章立体内线',
+                            '徽章星形里沿着金边的那道细斜面线。关闭后彩色直接贴着金边，更简洁。',
+                            toggle(
+                                React,
+                                '徽章立体内线',
+                                options[OPTIONS.badgeLine] === '开启',
+                                (checked) => patch(OPTIONS.badgeLine, checked ? '开启' : '关闭'),
+                                themeActive,
+                            ),
+                        ),
+                        row(
+                            React,
+                            '入册音效',
+                            '新卡落进卡槽时的轻声提示。',
+                            toggle(
+                                React,
+                                '入册音效',
+                                options[OPTIONS.introSound] === '开启',
+                                (checked) => patch(OPTIONS.introSound, checked ? '开启' : '关闭'),
+                                themeActive,
+                            ),
+                        ),
+                        row(
+                            React,
+                            '底部栏像素桌宠',
+                            '在 Steam 库界面底部「管理下载」长条上缘放两只像素小宠物，支持戳一戳、抚摸、投喂与拖拽（切到商店 / 资料页自动隐藏休眠）。',
+                            toggle(
+                                React,
+                                '底部栏像素桌宠',
+                                options[OPTIONS.bottomPets] !== '关闭',
+                                (checked) => patch(OPTIONS.bottomPets, checked ? '开启' : '关闭'),
+                                false,
+                            ),
+                            '彩蛋',
+                        ),
+                    ],
+                }),
+
+                // 3. 卡片与数据管理
+                groupBox(React, {
+                    id: 'data',
+                    title: '卡片与数据管理',
+                    summary: '隐藏卡片 · 库外收录 · 多账号 · 日期与手动记录',
+                    count: 5,
+                    open: openGroups.data,
+                    onToggle: () => toggleGroup('data'),
+                    children: [
+                        row(
+                            React,
+                            '隐藏卡片',
+                            '把不想在收藏册里看到的全成就游戏隐藏起来；支持按年份与名称筛选，随时可取消隐藏。',
+                            h(
+                                'button',
+                                {
+                                    type: 'button',
+                                    className: 'ac-plugin-btn is-ghost',
+                                    onClick: () => {
+                                        const doc = rootRef.current?.ownerDocument ?? document;
+                                        openHiddenCardsDialog(rootRef.current ?? doc.body, { mount: doc.body });
+                                    },
+                                },
+                                '管理隐藏',
+                            ),
+                            null,
+                            'ac-plugin-row--action',
+                        ),
+                        row(
+                            React,
+                            '收录库外游戏',
+                            '已经不在库里的游戏（比如被移出家庭共享）不会出现在册子里。扫描玩过的游戏，Steam 确认成就全部解锁后才会自动收录。',
+                            h(
+                                'button',
+                                { type: 'button', className: 'ac-plugin-btn is-ghost', onClick: requestExtraScan },
+                                '扫描库外游戏',
+                            ),
+                            null,
+                            'ac-plugin-row--action',
+                        ),
+                        extraMessage ? h('div', { className: 'ac-plugin-note' }, extraMessage) : null,
+                        row(
+                            React,
+                            '多账号管理',
+                            '把小号等其它账号已经寄出的只读快照并进当前账号；同一款游戏以当前账号的卡为准，外部卡只在本机显示。',
+                            h(
+                                'button',
+                                {
+                                    type: 'button',
+                                    className: 'ac-plugin-btn is-ghost',
+                                    onClick: () => {
+                                        const doc = rootRef.current?.ownerDocument ?? document;
+                                        openAccountsDialog(rootRef.current ?? doc.body, { mount: doc.body });
+                                    },
+                                },
+                                '管理',
+                            ),
+                            null,
+                            'ac-plugin-row--action',
+                        ),
+                        row(
+                            React,
+                            '读取完成日期',
+                            '关闭后不补全每张卡的完成日期，打开卡包更快。',
+                            toggle(
+                                React,
+                                '读取完成日期',
+                                options[OPTIONS.dates] === 'yes',
+                                (checked) => patch(OPTIONS.dates, checked ? 'yes' : 'no'),
+                                themeActive,
+                            ),
+                        ),
+                        row(
+                            React,
+                            '手动填写',
+                            '手动补的完成日期与时长。清除后，能取到接口数据的游戏会恢复成接口值。',
+                            h(
+                                'button',
+                                {
+                                    type: 'button',
+                                    className: 'ac-plugin-btn is-ghost',
+                                    disabled: themeActive,
+                                    onClick: () => {
+                                        const count = clearAllManualEntries();
+                                        setDateMessage(
+                                            count > 0 ? `已清除 ${count} 张卡的手动填写。` : '当前没有手动填写的内容。',
+                                        );
+                                    },
+                                },
+                                '清除全部手动填写',
+                            ),
+                            null,
+                            'ac-plugin-row--action',
+                        ),
+                        dateMessage ? h('div', { className: 'ac-plugin-note' }, dateMessage) : null,
+                    ],
+                }),
+
+                // 4. 印刷素材导出
+                groupBox(React, {
+                    id: 'export',
+                    title: '印刷素材导出',
+                    summary: '300 DPI · 含 3 mm 出血 · 正反面与烫金层',
+                    open: openGroups.export,
+                    onToggle: () => toggleGroup('export'),
+                    children: [
+                        h(
+                            'div',
+                            { className: 'ac-plugin-note' },
+                            '导出成就卡片（正反面 + 烫金层）、年度最爱票根和年份页徽章邮票；300 DPI，四周带 3 mm 出血，可直接送印后裁剪。',
+                        ),
+                        h(
+                            'div',
+                            { className: 'ac-plugin-actions' },
+                            h(
+                                'button',
+                                { type: 'button', className: 'ac-plugin-btn is-primary', onClick: requestExport },
+                                '导出印刷素材',
+                            ),
+                        ),
+                        exportMessage ? h('div', { className: 'ac-plugin-note is-error' }, exportMessage) : null,
+                    ],
+                }),
+
+                // 5. 帮助、更新与反馈
+                groupBox(React, {
+                    id: 'about',
+                    title: '帮助、更新与反馈',
+                    summary: `当前 v${VERSION} · 新手引导 · 日志诊断`,
+                    open: openGroups.about,
+                    onToggle: () => toggleGroup('about'),
+                    children: [
+                        row(
+                            React,
+                            '新手引导',
+                            '跟着聚光灯重新认一遍翻页、书签、封面取景、月份足迹这些操作。',
+                            h(
+                                'button',
+                                { type: 'button', className: 'ac-plugin-btn is-ghost', onClick: requestOnboarding },
+                                '查看引导',
+                            ),
+                            null,
+                            'ac-plugin-row--action',
+                        ),
+                        guideMessage ? h('div', { className: 'ac-plugin-note' }, guideMessage) : null,
+                        row(
+                            React,
+                            '插件版本',
+                            '每次进入卡包都会检查更新，有新版时卡册右上角会提醒；也可以在这里手动检查。',
+                            h('span', { className: 'ac-plugin-version' }, `v${VERSION}`),
+                        ),
+                        h(
+                            'div',
+                            { className: 'ac-plugin-actions' },
+                            h(
+                                'button',
+                                {
+                                    type: 'button',
+                                    className: 'ac-plugin-btn is-ghost',
+                                    onClick: async () => {
+                                        setUpdateMessage('正在检查更新…');
+                                        const result = await checkNow(rootRef.current);
+                                        if (result.status === 'latest') {
+                                            setUpdateMessage(`已是最新版本 v${result.latest}。`);
+                                        } else if (result.status === 'restart') {
+                                            setUpdateMessage(`v${result.latest} 已下载，重启 Steam 后生效。`);
+                                        } else if (result.status === 'error') {
+                                            setUpdateMessage(result.error || '检查更新失败。');
+                                        } else {
+                                            setUpdateMessage('');
+                                        }
+                                    },
+                                },
+                                '检查更新',
+                            ),
+                            h(
+                                'button',
+                                { type: 'button', className: 'ac-plugin-btn is-ghost', onClick: () => openReleasesPage() },
+                                '打开发布页',
+                            ),
+                        ),
+                        updateMessage ? h('div', { className: 'ac-plugin-note' }, updateMessage) : null,
+                        row(
+                            React,
+                            '日志反馈',
+                            '遇到缺卡、数字对不上等问题时，复制这行诊断数据发给开发者排查。',
+                            h(
+                                'button',
+                                { type: 'button', className: 'ac-plugin-btn is-ghost', onClick: requestDiagnostics },
+                                '复制诊断数据',
+                            ),
+                            null,
+                            'ac-plugin-row--action',
+                        ),
+                        diagMessage ? h('div', { className: 'ac-plugin-note ac-plugin-diag' }, diagMessage) : null,
+                    ],
+                }),
             ),
         );
     };

@@ -17,6 +17,7 @@ export const OPTIONS = {
     yearTarget: '年度目标款数',
     introSound: '入册音效',
     badgeLine: '徽章立体内线',
+    customCovers: '使用库中自定义封面',
     dates: '成就卡包：读取完成日期',
     bottomPets: '底部栏像素桌宠',
 };
@@ -36,6 +37,7 @@ export const DEFAULTS = {
     [OPTIONS.yearTarget]: '15',
     [OPTIONS.introSound]: '开启',
     [OPTIONS.badgeLine]: '开启',
+    [OPTIONS.customCovers]: '开启',
     [OPTIONS.dates]: 'yes',
     [OPTIONS.bottomPets]: '开启',
 };
@@ -82,6 +84,8 @@ export function readOptions() {
     if (![ '开启', '关闭' ].includes(merged[OPTIONS.yearTree])) merged[OPTIONS.yearTree] = '关闭';
     merged[OPTIONS.yearTarget] = normalizeTarget(merged[OPTIONS.yearTarget]);
     if (![ '开启', '关闭' ].includes(merged[OPTIONS.introSound])) merged[OPTIONS.introSound] = '开启';
+    if (![ '开启', '关闭' ].includes(merged[OPTIONS.badgeLine])) merged[OPTIONS.badgeLine] = '开启';
+    if (![ '开启', '关闭' ].includes(merged[OPTIONS.customCovers])) merged[OPTIONS.customCovers] = '开启';
     if (![ 'yes', 'no' ].includes(merged[OPTIONS.dates])) merged[OPTIONS.dates] = 'yes';
     if (![ '开启', '关闭' ].includes(merged[OPTIONS.bottomPets])) merged[OPTIONS.bottomPets] = '开启';
 

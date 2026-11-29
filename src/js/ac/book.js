@@ -739,7 +739,7 @@ export function createBook(container, { cards, owner = {}, perPage: requestedPer
                     applyTone(slot, card);
                     continue;
                 }
-                const tone = peekTone(card.appid);
+                const tone = peekTone(card.appid, card.art?.hero);
                 if (tone) slot.querySelector('.ac-cf')?.style.setProperty('--ac-tone', toneToCss(tone));
             }
         }
@@ -1671,6 +1671,7 @@ export function createBook(container, { cards, owner = {}, perPage: requestedPer
     /* ── 悬停检视 ─────────────────────────────────────────────────────── */
 
     let hovered = null;
+    let hoveredRect = null;
     let frame = 0;
     let pending = null;
 
@@ -1679,7 +1680,9 @@ export function createBook(container, { cards, owner = {}, perPage: requestedPer
         if (!pending || !hovered) return;
         const { x, y } = pending;
         pending = null;
-        const rect = hovered.getBoundingClientRect();
+        // .ac-card 本身不做 transform（倾斜的是内部 .ac-card__tilt），悬停期间尺寸位置恒定，缓存 rect 避免每帧同步布局读取
+        const rect = hoveredRect ?? (hoveredRect = hovered.getBoundingClientRect());
+        if (!rect.width || !rect.height) return;
         const px = Math.min(1, Math.max(0, (x - rect.left) / rect.width));
         const py = Math.min(1, Math.max(0, (y - rect.top) / rect.height));
         const s = hovered.style;
@@ -1698,6 +1701,7 @@ export function createBook(container, { cards, owner = {}, perPage: requestedPer
         hovered.closest('.ac-slot')?.removeAttribute('data-hover');
         for (const prop of ['--rx', '--ry', '--mx', '--my', '--px', '--py']) hovered.style.removeProperty(prop);
         hovered = null;
+        hoveredRect = null;
         pending = null;
     }
 
@@ -1708,6 +1712,7 @@ export function createBook(container, { cards, owner = {}, perPage: requestedPer
             resetTilt();
             if (card && card.tabIndex === 0) {
                 hovered = card;
+                hoveredRect = card.getBoundingClientRect();
                 card.setAttribute('data-hover', '');
                 // 四宫格里检视卡片时把整个卡槽提到最上层，倾斜出来的边缘不会被邻卡盖住
                 card.closest('.ac-slot')?.setAttribute('data-hover', '');
@@ -1720,6 +1725,10 @@ export function createBook(container, { cards, owner = {}, perPage: requestedPer
 
     function onPointerLeave() {
         resetTilt();
+    }
+
+    function onWindowResize() {
+        hoveredRect = null;
     }
 
     function activate(card) {
@@ -2052,6 +2061,7 @@ export function createBook(container, { cards, owner = {}, perPage: requestedPer
     ribbon.addEventListener('pointerup', onRibbonUp);
     ribbon.addEventListener('pointercancel', onRibbonCancel);
     ribbon.addEventListener('keydown', onRibbonKeyDown);
+    win.addEventListener('resize', onWindowResize, { passive: true });
 
     layout();
     syncHouse();
@@ -2865,6 +2875,7 @@ export function createBook(container, { cards, owner = {}, perPage: requestedPer
             win.removeEventListener('pointermove', onRibbonPointerMove);
             win.removeEventListener('pointerup', onRibbonUp);
             win.removeEventListener('pointercancel', onRibbonCancel);
+            win.removeEventListener('resize', onWindowResize);
             pull = null;
             resetWheel();
             riffleStage = null;

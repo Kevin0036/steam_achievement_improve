@@ -53,7 +53,7 @@ body:not(.BasicUI) ._2EZqJBCxzsAuIxcN4FeHLr._3K-0Zj_9geS1PUGbZyxt94 ._2c-xpzS0W1
 }
 /* 全集合已验证完成且界面仅显示单枚奖章（例如 Steam 本地缓存滞后的孤山独影）：升格为左蓝右紫全集合徽章；
    若 Steam 已并排渲染「本体 + DLC」双奖章，则保留「左纯蓝 + 右纯紫」各司其职 */
-body:not(.BasicUI) [data-ac-sets="all"]:not(:has(._2EZqJBCxzsAuIxcN4FeHLr._3K-0Zj_9geS1PUGbZyxt94)) ._2EZqJBCxzsAuIxcN4FeHLr:not(._3K-0Zj_9geS1PUGbZyxt94) ._2c-xpzS0W1WUVgT3vTqNDB:first-child::before {
+body:not(.BasicUI) [data-ac-sets="all"][data-ac-badge-single="1"] ._2EZqJBCxzsAuIxcN4FeHLr:not(._3K-0Zj_9geS1PUGbZyxt94) ._2c-xpzS0W1WUVgT3vTqNDB:first-child::before {
     background-image: var(--ac-badge-img-all);
     filter: drop-shadow(0 3px 8px rgba(154, 102, 236, 0.42));
 }
@@ -95,8 +95,8 @@ body:not(.BasicUI) .EvTiWCnPmaOlfBLffEQgM._2Yn_P5oiJAacgiDA0Zwxu2._3K-0Zj_9geS1P
  * 2. 共用成就进度条（右侧成就卡片 + 成就详情页 60747 Grid 进度条）
  * ========================================================================== */
 
-body:not(.BasicUI) ._6MT2UJrz5bk1FX-saHB-i > div:has(> ._3WOeX9PHv29FSw4EKlG77h),
-body:not(.BasicUI) ._2Cap9kDsIiQhd0jROKcZh1 div:has(> ._3WOeX9PHv29FSw4EKlG77h) {
+body:not(.BasicUI) ._6MT2UJrz5bk1FX-saHB-i > [data-ac-pbar-track="1"],
+body:not(.BasicUI) ._2Cap9kDsIiQhd0jROKcZh1 [data-ac-pbar-track="1"] {
     position: relative;
     height: 9px !important;
     border-radius: 999px !important;
@@ -107,23 +107,23 @@ body:not(.BasicUI) ._2Cap9kDsIiQhd0jROKcZh1 div:has(> ._3WOeX9PHv29FSw4EKlG77h) 
     overflow: hidden;
     transition: box-shadow 0.25s ease;
 }
-body:not(.BasicUI) ._2Cap9kDsIiQhd0jROKcZh1 div:has(> ._3WOeX9PHv29FSw4EKlG77h) {
+body:not(.BasicUI) ._2Cap9kDsIiQhd0jROKcZh1 [data-ac-pbar-track="1"] {
     height: 11px !important;
 }
 
 /* 轨道悬停与满成就柔和外光 */
-body:not(.BasicUI) [data-ac-tier="base100"] div:has(> ._3WOeX9PHv29FSw4EKlG77h) {
+body:not(.BasicUI) [data-ac-tier="base100"] [data-ac-pbar-track="1"] {
     box-shadow:
         inset 0 0 0 1px rgba(248, 210, 118, 0.36),
         0 0 12px -3px rgba(246, 198, 86, 0.38);
 }
-body:not(.BasicUI) [data-ac-tier="all100"] div:has(> ._3WOeX9PHv29FSw4EKlG77h),
-body:not(.BasicUI) ._1GSxIoYhz0hxXOYI0_NNnl div:has(> ._3WOeX9PHv29FSw4EKlG77h) {
+body:not(.BasicUI) [data-ac-tier="all100"] [data-ac-pbar-track="1"],
+body:not(.BasicUI) ._1GSxIoYhz0hxXOYI0_NNnl [data-ac-pbar-track="1"] {
     box-shadow:
         inset 0 0 0 1px rgba(188, 144, 255, 0.42),
         0 0 14px -3px rgba(170, 112, 255, 0.46);
 }
-body:not(.BasicUI) :is(._2xTb6N-jUUQ-mIkMB6OVMm, ._2Cap9kDsIiQhd0jROKcZh1):hover div:has(> ._3WOeX9PHv29FSw4EKlG77h) {
+body:not(.BasicUI) :is(._2xTb6N-jUUQ-mIkMB6OVMm, ._2Cap9kDsIiQhd0jROKcZh1):hover [data-ac-pbar-track="1"] {
     box-shadow:
         inset 0 0 0 1px rgba(154, 206, 255, 0.44),
         0 0 14px -3px rgba(92, 168, 255, 0.46);
@@ -136,15 +136,15 @@ body:not(.BasicUI) ._3WOeX9PHv29FSw4EKlG77h:not(._2enJwIutXoVwW16Bbu6S6O):not(._
     box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.34);
 }
 /* 90%–99% 近在咫尺（仅非多集合分段时转为蓝→晨金过渡，避免干扰蓝/紫语义） */
-body:not(.BasicUI) [data-ac-tier="near"] div:not(:has(> ._2enJwIutXoVwW16Bbu6S6O)) > ._3WOeX9PHv29FSw4EKlG77h:not(._2E98Z2axaJzx4rToEJq4nU) {
+body:not(.BasicUI) [data-ac-tier="near"] [data-ac-pbar-track="1"]:not([data-ac-pbar-multi="1"]) > ._3WOeX9PHv29FSw4EKlG77h:not(._2E98Z2axaJzx4rToEJq4nU) {
     background: linear-gradient(90deg, #3274e6 0%, #5ea4ff 48%, #f3bc4f 86%, #ffe69c 100%) !important;
 }
 /* 单集合 100% 正篇归册：蓝金双辉 */
-body:not(.BasicUI) [data-ac-tier="base100"] div:not(:has(> ._2enJwIutXoVwW16Bbu6S6O)) > ._3WOeX9PHv29FSw4EKlG77h:not(._2E98Z2axaJzx4rToEJq4nU) {
+body:not(.BasicUI) [data-ac-tier="base100"] [data-ac-pbar-track="1"]:not([data-ac-pbar-multi="1"]) > ._3WOeX9PHv29FSw4EKlG77h:not(._2E98Z2axaJzx4rToEJq4nU) {
     background: linear-gradient(90deg, #2f6ee0 0%, #60a5ff 36%, #e5b74e 76%, #fff0b3 100%) !important;
 }
 /* 已核实全集合 100% 且 Valve 本地缓存未拆分出 DLC 段时：整条升格青蓝紫极光 */
-body:not(.BasicUI) [data-ac-tier="all100"] div:not(:has(> ._2enJwIutXoVwW16Bbu6S6O)) > ._3WOeX9PHv29FSw4EKlG77h:not(._2E98Z2axaJzx4rToEJq4nU) {
+body:not(.BasicUI) [data-ac-tier="all100"] [data-ac-pbar-track="1"]:not([data-ac-pbar-multi="1"]) > ._3WOeX9PHv29FSw4EKlG77h:not(._2E98Z2axaJzx4rToEJq4nU) {
     background: linear-gradient(90deg, #3fd0e6 0%, #5492ff 46%, #a95ef0 82%, #e0a6ff 100%) !important;
 }
 /* DLC 已解锁段（保留 Steam 蓝/紫分段语义，升级为光学星云紫） */
@@ -164,6 +164,7 @@ body:not(.BasicUI) ._3WOeX9PHv29FSw4EKlG77h._2enJwIutXoVwW16Bbu6S6O:not(._2E98Z2
     width: var(--ac-pct, 0%);
     border-radius: 999px;
     overflow: hidden;
+    contain: strict;
     pointer-events: none;
     z-index: 3;
 }
@@ -265,6 +266,11 @@ body:not(.BasicUI) ._3WOeX9PHv29FSw4EKlG77h._2enJwIutXoVwW16Bbu6S6O:not(._2E98Z2
     opacity: 0.76;
     animation-duration: 2.5s;
     animation-play-state: running;
+}
+/* 滚出视口时自动暂停星尘与流光，翻阅下方长成就列表时不占用合成器帧率 */
+.ac-pbar-fx[data-ac-offscreen="1"] .ac-pbar-sweep,
+.ac-pbar-fx[data-ac-offscreen="1"] .ac-pbar-star {
+    animation-play-state: paused !important;
 }
 
 /* ============================================================================
@@ -378,7 +384,7 @@ body:not(.BasicUI) .UAhWiMg9Q2VPsQQBj_ikT[data-ac-tier="all100"] ._25YVDTaClw6Y2
  * 4. 游戏页右侧「成就」卡片（AppDetailsAchievementsSection）
  * ========================================================================== */
 
-body:not(.BasicUI) ._2r4TK4BAuU-J4FuF_O7v_5:has(._2xTb6N-jUUQ-mIkMB6OVMm) ._31ptFGGMZrSQc5BCX1e5lm {
+body:not(.BasicUI) ._2r4TK4BAuU-J4FuF_O7v_5[data-ac-ach-section="1"] ._31ptFGGMZrSQc5BCX1e5lm {
     position: relative;
     border-radius: var(--st-border-radius, 8px);
     overflow: hidden;
@@ -389,7 +395,7 @@ body:not(.BasicUI) ._2r4TK4BAuU-J4FuF_O7v_5:has(._2xTb6N-jUUQ-mIkMB6OVMm) ._31pt
         0 10px 26px rgba(0, 0, 0, 0.34);
 }
 /* 顶边 1px 穹光渐隐光丝 */
-body:not(.BasicUI) ._2r4TK4BAuU-J4FuF_O7v_5:has(._2xTb6N-jUUQ-mIkMB6OVMm) ._31ptFGGMZrSQc5BCX1e5lm::before {
+body:not(.BasicUI) ._2r4TK4BAuU-J4FuF_O7v_5[data-ac-ach-section="1"] ._31ptFGGMZrSQc5BCX1e5lm::before {
     content: "";
     position: absolute;
     top: 0;
@@ -400,27 +406,27 @@ body:not(.BasicUI) ._2r4TK4BAuU-J4FuF_O7v_5:has(._2xTb6N-jUUQ-mIkMB6OVMm) ._31pt
     pointer-events: none;
     z-index: 3;
 }
-body:not(.BasicUI) ._2r4TK4BAuU-J4FuF_O7v_5:has(._2xTb6N-jUUQ-mIkMB6OVMm[data-ac-tier="near"]) ._31ptFGGMZrSQc5BCX1e5lm::before {
+body:not(.BasicUI) ._2r4TK4BAuU-J4FuF_O7v_5[data-ac-ach-section="1"][data-ac-tier="near"] ._31ptFGGMZrSQc5BCX1e5lm::before {
     background: linear-gradient(90deg, transparent, rgba(250, 198, 92, 0.65), transparent);
 }
-body:not(.BasicUI) ._2r4TK4BAuU-J4FuF_O7v_5:has(._2xTb6N-jUUQ-mIkMB6OVMm[data-ac-tier="base100"]) ._31ptFGGMZrSQc5BCX1e5lm {
+body:not(.BasicUI) ._2r4TK4BAuU-J4FuF_O7v_5[data-ac-ach-section="1"][data-ac-tier="base100"] ._31ptFGGMZrSQc5BCX1e5lm {
     border-color: rgba(246, 202, 102, 0.24);
     box-shadow:
         inset 0 1px 0 rgba(255, 224, 140, 0.2),
         0 10px 28px -10px rgba(246, 198, 86, 0.22),
         0 8px 22px rgba(0, 0, 0, 0.38);
 }
-body:not(.BasicUI) ._2r4TK4BAuU-J4FuF_O7v_5:has(._2xTb6N-jUUQ-mIkMB6OVMm[data-ac-tier="base100"]) ._31ptFGGMZrSQc5BCX1e5lm::before {
+body:not(.BasicUI) ._2r4TK4BAuU-J4FuF_O7v_5[data-ac-ach-section="1"][data-ac-tier="base100"] ._31ptFGGMZrSQc5BCX1e5lm::before {
     background: linear-gradient(90deg, transparent, rgba(114, 178, 255, 0.55) 28%, rgba(255, 218, 122, 0.85) 68%, transparent);
 }
-body:not(.BasicUI) ._2r4TK4BAuU-J4FuF_O7v_5:has(._2xTb6N-jUUQ-mIkMB6OVMm[data-ac-tier="all100"]) ._31ptFGGMZrSQc5BCX1e5lm {
+body:not(.BasicUI) ._2r4TK4BAuU-J4FuF_O7v_5[data-ac-ach-section="1"][data-ac-tier="all100"] ._31ptFGGMZrSQc5BCX1e5lm {
     border-color: rgba(176, 134, 255, 0.3);
     box-shadow:
         inset 0 1px 0 rgba(196, 232, 255, 0.22),
         0 10px 30px -10px rgba(168, 114, 255, 0.28),
         0 8px 22px rgba(0, 0, 0, 0.4);
 }
-body:not(.BasicUI) ._2r4TK4BAuU-J4FuF_O7v_5:has(._2xTb6N-jUUQ-mIkMB6OVMm[data-ac-tier="all100"]) ._31ptFGGMZrSQc5BCX1e5lm::before {
+body:not(.BasicUI) ._2r4TK4BAuU-J4FuF_O7v_5[data-ac-ach-section="1"][data-ac-tier="all100"] ._31ptFGGMZrSQc5BCX1e5lm::before {
     background: linear-gradient(90deg, transparent, #6ee7f5 25%, #6da6ff 55%, #d384ff 82%, transparent);
 }
 
@@ -472,7 +478,7 @@ body:not(.BasicUI) ._2xTb6N-jUUQ-mIkMB6OVMm[data-ac-tier="all100"] ._14kZVEyaz7W
     font-weight: 700;
 }
 
-body:not(.BasicUI) ._2r4TK4BAuU-J4FuF_O7v_5:has(._2xTb6N-jUUQ-mIkMB6OVMm) ._5uvIN6jXDXzzck59F-nhv {
+body:not(.BasicUI) ._2r4TK4BAuU-J4FuF_O7v_5[data-ac-ach-section="1"] ._5uvIN6jXDXzzck59F-nhv {
     padding: 12px 14px 13px;
     background: transparent;
 }
@@ -515,48 +521,43 @@ body:not(.BasicUI) ._1j_gja8bHXjiS-BeSQk8hb._14U8eM1W6Z4uJhCc5zvbKC ._2gLHbXukQB
     color: #939eae;
 }
 
-/* 成就图标统一样式（右侧卡片 + 成就详情页通用） */
+/* 成就图标统一样式（右侧卡片 + 成就详情页通用；保留原生 contain: size 避免列表行重排外溢） */
 body:not(.BasicUI) ._1DmdUWkRKPlUYGtbBrrRtx {
     border-radius: 6px;
     overflow: visible;
-    contain: none;
-    transition: transform 0.2s ease;
 }
 body:not(.BasicUI) ._1DmdUWkRKPlUYGtbBrrRtx img,
 body:not(.BasicUI) ._1DmdUWkRKPlUYGtbBrrRtx .M5YgSyrfvCXXY_XYhYzcl {
     border-radius: 6px;
     box-shadow:
         0 0 0 1px rgba(255, 255, 255, 0.08),
-        0 3px 8px rgba(0, 0, 0, 0.5);
+        0 2px 6px rgba(0, 0, 0, 0.44);
     position: relative;
     z-index: 1;
+}
+body:not(.BasicUI) ._1rvHQ_ELBAWYmrssg3iNZE ._1DmdUWkRKPlUYGtbBrrRtx {
+    transition: transform 0.2s ease;
 }
 body:not(.BasicUI) ._1rvHQ_ELBAWYmrssg3iNZE ._1DmdUWkRKPlUYGtbBrrRtx:hover {
     transform: translateY(-2px) scale(1.05);
     z-index: 4;
 }
 
-/* 稀有成就图标：替换 Valve 糊边亮黄光圈为方案二棱镜金紫蓝光环 */
-body:not(.BasicUI) ._1DmdUWkRKPlUYGtbBrrRtx:has(._1R1QQtfmrxNkfIGlKSdDqG) {
-    position: relative;
-    overflow: visible;
-    contain: none;
-}
-body:not(.BasicUI) ._1DmdUWkRKPlUYGtbBrrRtx ._1R1QQtfmrxNkfIGlKSdDqG,
-body:not(.BasicUI) ._1DmdUWkRKPlUYGtbBrrRtx .kt0NXHlg2kFjVkiN_2eEL,
-body:not(.BasicUI) ._1DmdUWkRKPlUYGtbBrrRtx ._3vFmYitX2pXuOenxR0blk8 {
-    opacity: 0 !important;
-    animation: none !important;
-}
-body:not(.BasicUI) ._1DmdUWkRKPlUYGtbBrrRtx:has(._1R1QQtfmrxNkfIGlKSdDqG)::before {
-    content: "";
-    position: absolute;
-    inset: -2px;
+/* 稀有成就图标：直接重绘 Steam 仅在稀有成就上挂载的 RareAchievementIconGlowContainerRoot（零 :has()，零遮罩合成开销） */
+body:not(.BasicUI) ._1DmdUWkRKPlUYGtbBrrRtx > ._1R1QQtfmrxNkfIGlKSdDqG {
+    inset: -2px !important;
     border-radius: 8px;
+    -webkit-mask-image: none !important;
+    mask-image: none !important;
     background: conic-gradient(from 120deg, #4285f4, #9b72cb, #fbbc04, #fff0b8, #9b72cb, #4285f4);
-    box-shadow: 0 0 11px rgba(192, 132, 252, 0.45);
+    box-shadow: 0 0 10px rgba(192, 132, 252, 0.42);
     z-index: 0;
     pointer-events: none;
+}
+body:not(.BasicUI) ._1DmdUWkRKPlUYGtbBrrRtx .kt0NXHlg2kFjVkiN_2eEL,
+body:not(.BasicUI) ._1DmdUWkRKPlUYGtbBrrRtx ._3vFmYitX2pXuOenxR0blk8 {
+    display: none !important;
+    animation: none !important;
 }
 
 /* +N 溢出格（方案二等宽暗曜微玻璃） */
@@ -582,22 +583,22 @@ body:not(.BasicUI) ._3ca11X3AK6npLS3emMa5Lr._3i6PczGBBYzCDZXkCDbJAD {
  * 5. 「查看我的成就」成就详情页（新 Steam 成就面板 83134 / 94618 / 78593 / 56130）
  * ========================================================================== */
 
-/* 详情页顶部头图区排版：保持进度概览框紧凑饱满，左侧封面自适应贴合右侧「标题 + 概览框」真实高度，上下严丝合缝且不空旷 */
-body:not(.BasicUI) :not(._3BfZdHfjYYh4SgetsHLs0M):has(> * > ._2fgRWeqCxu3KBguIv00_qq):has(._2Cap9kDsIiQhd0jROKcZh1) {
+/* 详情页顶部头图区排版：由 librarystyle.js 一次性标记 data-ac-ach-grid / data-ac-ach-slot，彻底消除全局 :has() 样式失效开销 */
+body:not(.BasicUI) [data-ac-ach-grid="1"] {
     grid-template-rows: auto auto !important;
     row-gap: 14px !important;
     column-gap: 20px !important;
     align-items: stretch !important;
 }
-body:not(.BasicUI) :not(._3BfZdHfjYYh4SgetsHLs0M):has(> * > ._2fgRWeqCxu3KBguIv00_qq):has(._2Cap9kDsIiQhd0jROKcZh1) > :has(> ._2fgRWeqCxu3KBguIv00_qq) {
+body:not(.BasicUI) [data-ac-ach-grid="1"] > [data-ac-ach-slot="capsule"] {
     min-height: 0 !important;
     align-self: stretch !important;
 }
-body:not(.BasicUI) :not(._3BfZdHfjYYh4SgetsHLs0M):has(> * > ._2fgRWeqCxu3KBguIv00_qq):has(._2Cap9kDsIiQhd0jROKcZh1) > :not(:has(._2fgRWeqCxu3KBguIv00_qq)):not(:has(._2Cap9kDsIiQhd0jROKcZh1)) {
+body:not(.BasicUI) [data-ac-ach-grid="1"] > [data-ac-ach-slot="title"] {
     align-self: start !important;
     padding-top: 2px;
 }
-body:not(.BasicUI) :not(._3BfZdHfjYYh4SgetsHLs0M):has(> * > ._2fgRWeqCxu3KBguIv00_qq):has(._2Cap9kDsIiQhd0jROKcZh1) > :has(._2Cap9kDsIiQhd0jROKcZh1) {
+body:not(.BasicUI) [data-ac-ach-grid="1"] > [data-ac-ach-slot="header"] {
     align-self: end !important;
 }
 /* 左侧游戏封面微圆角与微光描边，图片绝对铺满避免 600×900 原始尺寸撑大列宽 */
@@ -612,8 +613,8 @@ body:not(.BasicUI) ._2fgRWeqCxu3KBguIv00_qq {
         0 10px 26px rgba(0, 0, 0, 0.48),
         0 0 0 1px rgba(255, 255, 255, 0.1);
 }
-body:not(.BasicUI) :not(._3BfZdHfjYYh4SgetsHLs0M):has(> * > ._2fgRWeqCxu3KBguIv00_qq):has(._2Cap9kDsIiQhd0jROKcZh1) > :has(> ._2fgRWeqCxu3KBguIv00_qq) ._2fgRWeqCxu3KBguIv00_qq > *,
-body:not(.BasicUI) :not(._3BfZdHfjYYh4SgetsHLs0M):has(> * > ._2fgRWeqCxu3KBguIv00_qq):has(._2Cap9kDsIiQhd0jROKcZh1) > :has(> ._2fgRWeqCxu3KBguIv00_qq) ._2fgRWeqCxu3KBguIv00_qq img {
+body:not(.BasicUI) [data-ac-ach-slot="capsule"] ._2fgRWeqCxu3KBguIv00_qq > *,
+body:not(.BasicUI) [data-ac-ach-slot="capsule"] ._2fgRWeqCxu3KBguIv00_qq img {
     position: absolute !important;
     inset: 0 !important;
     display: block;
@@ -693,14 +694,14 @@ body:not(.BasicUI) ._3YFGNchAbHXDLqKpEXAq8I .Fur8xECXK4OVuhm8aWu3K._3szjUMH5QeRw
 
 /* 顶部进度概览框外层包裹（至少完成 1 个集合时，Steam 会用 CompletionBackgroundContainer / AllGroupsCompleted 包裹，
    外层自带直角蓝紫底色与平铺图标底纹层 CompletionBackgroundLayer，必须同步圆角裁切并清掉外层底色，避免四角露出残角） */
-body:not(.BasicUI) ._3Gs55Ei71cZRSIZfm38P5r:has(> ._2Cap9kDsIiQhd0jROKcZh1),
+body:not(.BasicUI) ._3Gs55Ei71cZRSIZfm38P5r[data-ac-summary-wrap="1"],
 body:not(.BasicUI) ._1GSxIoYhz0hxXOYI0_NNnl {
     border-radius: 10px;
     overflow: hidden;
     background: transparent !important;
     box-shadow: 0 10px 28px rgba(0, 0, 0, 0.28);
 }
-body:not(.BasicUI) ._3Gs55Ei71cZRSIZfm38P5r:has(> ._2Cap9kDsIiQhd0jROKcZh1) > .nnas6EHBDxM1pKWh2CAoy {
+body:not(.BasicUI) ._3Gs55Ei71cZRSIZfm38P5r[data-ac-summary-wrap="1"] > .nnas6EHBDxM1pKWh2CAoy {
     top: 1px;
     left: 1px;
     right: 1px;
@@ -708,13 +709,11 @@ body:not(.BasicUI) ._3Gs55Ei71cZRSIZfm38P5r:has(> ._2Cap9kDsIiQhd0jROKcZh1) > .n
     border-radius: 9px;
 }
 
-/* 顶部进度概览框 */
+/* 顶部进度概览框（底图本身已重度高斯模糊，直接用半透明暗曜渐变替代实时 backdrop-filter 避免逐帧 GPU 回读） */
 body:not(.BasicUI) ._2Cap9kDsIiQhd0jROKcZh1 {
     position: relative;
     border-radius: 10px;
-    background: rgba(15, 21, 33, 0.74) !important;
-    backdrop-filter: blur(12px);
-    -webkit-backdrop-filter: blur(12px);
+    background: linear-gradient(180deg, rgba(18, 25, 40, 0.84) 0%, rgba(13, 18, 30, 0.80) 100%) !important;
     border: 1px solid rgba(142, 190, 255, 0.16);
     box-shadow:
         inset 0 1px 0 rgba(174, 214, 255, 0.16),
@@ -755,24 +754,24 @@ body:not(.BasicUI) ._2Cap9kDsIiQhd0jROKcZh1[data-ac-tier="base100"]::before {
 }
 
 /* 概览框精炼单行文字与三区垂直居中排版（消除「62 项成就已解锁，共 62 项 (占 100%) 在 2 / 个集合中」断行） */
-body:not(.BasicUI) ._2Cap9kDsIiQhd0jROKcZh1 > div:has(> :first-child ._2d9vai7rjfYszJbUlShoM6) {
+body:not(.BasicUI) ._2Cap9kDsIiQhd0jROKcZh1 > [data-ac-summary-grid="1"] {
     align-items: center;
 }
-body:not(.BasicUI) ._2Cap9kDsIiQhd0jROKcZh1 > div:has(> :first-child ._2d9vai7rjfYszJbUlShoM6) > :first-child {
+body:not(.BasicUI) ._2Cap9kDsIiQhd0jROKcZh1 > [data-ac-summary-grid="1"] > :first-child {
     align-items: center !important;
     gap: 16px;
 }
-body:not(.BasicUI) ._2Cap9kDsIiQhd0jROKcZh1 > div:has(> :first-child ._2d9vai7rjfYszJbUlShoM6) > :first-child > :has(._2d9vai7rjfYszJbUlShoM6) {
+body:not(.BasicUI) ._2Cap9kDsIiQhd0jROKcZh1 [data-ac-summary-main="1"] {
     align-self: center !important;
     gap: 8px;
 }
-body:not(.BasicUI) ._2Cap9kDsIiQhd0jROKcZh1 :has(> ._2d9vai7rjfYszJbUlShoM6) {
+body:not(.BasicUI) ._2Cap9kDsIiQhd0jROKcZh1 [data-ac-summary-row="1"] {
     align-items: center !important;
     flex-wrap: nowrap;
     gap: 12px;
 }
 @media (min-width: 760px) {
-    body:not(.BasicUI) ._2Cap9kDsIiQhd0jROKcZh1 > div:has(> :first-child ._2d9vai7rjfYszJbUlShoM6) > :nth-child(2) {
+    body:not(.BasicUI) ._2Cap9kDsIiQhd0jROKcZh1 > [data-ac-summary-grid="1"] > :nth-child(2) {
         padding-left: 20px;
         border-left: 1px solid rgba(255, 255, 255, 0.08);
     }
@@ -837,8 +836,9 @@ body:not(.BasicUI) ._2Cap9kDsIiQhd0jROKcZh1[data-ac-tier="all100"] .ac-sc-pct {
     border-color: rgba(196, 154, 255, 0.36);
 }
 
-/* 成就列表行：融合方案二暗曜微玻璃独立卡片（兼容 Steam 动态虚拟列表高度测量） */
-body:not(.BasicUI) ._1BnbXfdEvRubouJucJRU7z [data-index]:has(> .ZjLfk-YYYg2BeAX0wJt3k) {
+/* 成就列表行：融合方案二暗曜微玻璃独立卡片（兼容 Steam 动态虚拟列表高度测量，零 :has()，layout/style 隔离） */
+body:not(.BasicUI) ._1BnbXfdEvRubouJucJRU7z [data-index],
+body:not(.BasicUI) ._1BnbXfdEvRubouJucJRU7z [data-index] > div {
     display: flow-root;
 }
 body:not(.BasicUI) .ZjLfk-YYYg2BeAX0wJt3k {
@@ -848,7 +848,8 @@ body:not(.BasicUI) .ZjLfk-YYYg2BeAX0wJt3k {
     background: rgba(255, 255, 255, 0.028);
     border: 1px solid rgba(255, 255, 255, 0.068) !important;
     box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.05);
-    transition: background-color 0.18s ease, border-color 0.18s ease, box-shadow 0.2s ease, max-height 0.4s ease-out;
+    contain: layout style;
+    transition: background-color 0.14s ease, border-color 0.14s ease, max-height 0.4s ease-out;
 }
 body:not(.BasicUI) .ZjLfk-YYYg2BeAX0wJt3k::before {
     content: "";

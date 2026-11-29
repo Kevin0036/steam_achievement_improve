@@ -942,10 +942,20 @@ export function mountDualMascotStage(hostEl, options = {}) {
         /* 忽略 */
     }
 
-    const readStageWidth = () => {
-        const w = hostEl.clientWidth || hostEl.getBoundingClientRect().width || 420;
-        return Math.max(minStageW, Math.round(w));
+    let cachedStageW = 0;
+    let fxDirty = false;
+    const refreshStageWidth = () => {
+        const w = hostEl.clientWidth || hostEl.getBoundingClientRect().width || 0;
+        if (w > 0) {
+            const next = Math.max(minStageW, Math.round(w));
+            if (next !== cachedStageW) {
+                cachedStageW = next;
+                fxDirty = true;
+            }
+        }
+        return cachedStageW || Math.max(minStageW, 420);
     };
+    const readStageWidth = () => (cachedStageW > 0 ? cachedStageW : refreshStageWidth());
 
     const maxActorX = (w = readStageWidth()) => {
         const reserve = popoverRightWidth > 0 ? Math.min(w - 150, popoverRightWidth + 16) : 0;
@@ -994,6 +1004,7 @@ export function mountDualMascotStage(hostEl, options = {}) {
         lastKey: '',
         lastTransform: '',
         lastZ: '',
+        lastInAir: false,
     });
 
     const actors = {
@@ -1035,6 +1046,7 @@ export function mountDualMascotStage(hostEl, options = {}) {
 
     const spawnParticle = (kind, x, y, opts = {}) => {
         if (reducedMotion || particles.length > 48) return;
+        fxDirty = true;
         particles.push({
             kind,
             x,
@@ -1069,6 +1081,8 @@ export function mountDualMascotStage(hostEl, options = {}) {
 
     const renderParticles = () => {
         if (shouldSleepVram() || !fxCtx) return;
+        if (!fxDirty) return;
+        fxDirty = false;
         if (particles.length === 0) {
             if (fxCanvas.width > 0) {
                 fxCanvas.width = 0;
@@ -1119,6 +1133,8 @@ export function mountDualMascotStage(hostEl, options = {}) {
     };
 
     const stepParticles = () => {
+        if (particles.length === 0) return;
+        fxDirty = true;
         for (let i = particles.length - 1; i >= 0; i -= 1) {
             const p = particles[i];
             p.life += 1;
@@ -1287,6 +1303,7 @@ export function mountDualMascotStage(hostEl, options = {}) {
         if (vramReclaimed) return;
         vramReclaimed = true;
         particles.length = 0;
+        fxDirty = false;
         fxCanvas.width = 0;
         fxCanvas.height = 0;
         for (const a of both) {
@@ -1324,8 +1341,8 @@ export function mountDualMascotStage(hostEl, options = {}) {
 
         const { sinkPx, layers } = buildLayers(actor, pose, tickIdx, { sym, lookTarget });
 
-        const tx = Math.round(actor.x);
-        const ty = Math.round(actor.y);
+        const tx = actor.ballistic ? Math.round(actor.x * 2) / 2 : Math.round(actor.x);
+        const ty = actor.ballistic ? Math.round(actor.y * 2) / 2 : Math.round(actor.y);
         const tr = `translate3d(${tx}px, ${ty}px, 0)`;
         if (tr !== actor.lastTransform) {
             actor.lastTransform = tr;
@@ -1337,8 +1354,11 @@ export function mountDualMascotStage(hostEl, options = {}) {
             actor.el.style.zIndex = z;
         }
         const inAir = Boolean(actor.dragging || actor.stackedOn || actor.y < -4);
-        if (inAir) actor.el.setAttribute('data-air', '1');
-        else actor.el.removeAttribute('data-air');
+        if (inAir !== actor.lastInAir) {
+            actor.lastInAir = inAir;
+            if (inAir) actor.el.setAttribute('data-air', '1');
+            else actor.el.removeAttribute('data-air');
+        }
 
         const frameKey = `${pose}|${tickIdx}|${actor.mirror ? 1 : 0}|${sinkPx}|${Math.round(rot)}|${sym || ''}|${lookTarget || ''}|${dpr}`;
         if (frameKey === actor.lastKey) return;
@@ -1366,23 +1386,31 @@ export function mountDualMascotStage(hostEl, options = {}) {
         renderParticles();
     };
 
-    /* ── 物理步进（重力弹跳 + 弹性落地序列） ────────────────────────────── */
+    /* ── 物理步进（dt 归一化重力弹跳 + 弹性落地序列） ────────────────────── */
 
     let physRaf = 0;
+    let lastPhysAt = 0;
     const stepPhysics = () => {
         physRaf = 0;
-        if (disposed || shouldSleepVram()) return;
+        if (disposed || shouldSleepVram()) {
+            lastPhysAt = 0;
+            return;
+        }
         const now = performance.now();
+        // 以 60fps (16.667ms) 为 1.0 基准步长，钳制范围防止高刷过快或 Steam 偶尔卡顿后瞬移
+        const step = lastPhysAt > 0 ? Math.min(2.5, Math.max(0.25, (now - lastPhysAt) / 16.6667)) : 1;
+        lastPhysAt = now;
         let anyMoving = false;
         const maxX = maxActorX();
 
         for (const a of both) {
             if (!a.ballistic) continue;
             anyMoving = true;
-            a.vy += 0.62;
-            a.x += a.vx;
-            a.y += a.vy;
-            a.vx *= 0.985;
+            const prevVy = a.vy;
+            a.vy += 0.62 * step;
+            a.x += a.vx * step;
+            a.y += 0.5 * (prevVy + a.vy) * step;
+            a.vx *= Math.pow(0.985, step);
             a.rot = Math.max(-16, Math.min(16, -a.vx * 1.1));
 
             if (a.x <= 4) {
@@ -1399,6 +1427,7 @@ export function mountDualMascotStage(hostEl, options = {}) {
                     a.vy = -a.vy * 0.36;
                     a.vx *= 0.68;
                 } else {
+                    a.x = Math.round(a.x);
                     a.vy = 0;
                     a.vx = 0;
                     a.rot = 0;
@@ -1413,11 +1442,17 @@ export function mountDualMascotStage(hostEl, options = {}) {
 
         renderAll(now);
         if (anyMoving) physRaf = win.requestAnimationFrame(stepPhysics);
-        else syncTimer();
+        else {
+            lastPhysAt = 0;
+            syncTimer();
+        }
     };
 
     const ensurePhysicsLoop = () => {
-        if (!physRaf && !disposed) physRaf = win.requestAnimationFrame(stepPhysics);
+        if (!physRaf && !disposed) {
+            lastPhysAt = performance.now();
+            physRaf = win.requestAnimationFrame(stepPhysics);
+        }
     };
 
     /* ── 自主日常剧场与双宠互动剧情 ─────────────────────────────────────── */
@@ -1737,36 +1772,17 @@ export function mountDualMascotStage(hostEl, options = {}) {
         let moved = false;
         let petTimer = 0;
         let petFired = false;
+        let moveRaf = 0;
+        let pendingMove = null;
 
-        const onDown = (e) => {
-            if (e.button !== 0 || disposed) return;
-            e.preventDefault();
-            e.stopPropagation();
-            markActivity();
-            actor.el.setPointerCapture?.(e.pointerId);
-            downX = lastX = e.clientX;
-            downY = lastY = e.clientY;
-            startX = actor.x;
-            startY = actor.y;
-            lastT = performance.now();
-            moved = false;
-            petFired = false;
+        const flushMove = () => {
+            moveRaf = 0;
+            const pt = pendingMove;
+            pendingMove = null;
+            if (!pt || lastT === 0 || disposed) return;
 
-            clearTimeout(petTimer);
-            petTimer = setTimeout(() => {
-                if (!moved && lastT > 0 && !disposed) {
-                    petFired = true;
-                    startClip(actor, 'pet', 1600);
-                    spawnParticle('pinkHeart', actorCenterX(actor) - 6, -48, { sway: 4, vy: -1.0, maxLife: 18, size: 2 });
-                    renderAll();
-                }
-            }, 340);
-        };
-
-        const onMove = (e) => {
-            if (lastT === 0 || disposed) return;
-            const dx = e.clientX - downX;
-            const dy = e.clientY - downY;
+            const dx = pt.x - downX;
+            const dy = pt.y - downY;
             if (!moved && Math.hypot(dx, dy) < 5) return;
 
             if (!moved) {
@@ -1782,11 +1798,11 @@ export function mountDualMascotStage(hostEl, options = {}) {
 
             const now = performance.now();
             const dt = Math.max(6, now - lastT);
-            actor.vx = actor.vx * 0.45 + (((e.clientX - lastX) / dt) * 16) * 0.55;
-            actor.vy = actor.vy * 0.45 + (((e.clientY - lastY) / dt) * 16) * 0.55;
+            actor.vx = actor.vx * 0.45 + (((pt.x - lastX) / dt) * 16.6667) * 0.55;
+            actor.vy = actor.vy * 0.45 + (((pt.y - lastY) / dt) * 16.6667) * 0.55;
             actor.rot = Math.max(-15, Math.min(15, -actor.vx * 0.85));
-            lastX = e.clientX;
-            lastY = e.clientY;
+            lastX = pt.x;
+            lastY = pt.y;
             lastT = now;
 
             actor.x = clampX(startX + dx);
@@ -1805,9 +1821,54 @@ export function mountDualMascotStage(hostEl, options = {}) {
             renderAll(now);
         };
 
+        const onDown = (e) => {
+            if (e.button !== 0 || disposed) return;
+            e.preventDefault();
+            e.stopPropagation();
+            markActivity();
+            refreshStageWidth();
+            actor.el.setPointerCapture?.(e.pointerId);
+            downX = lastX = e.clientX;
+            downY = lastY = e.clientY;
+            startX = actor.x;
+            startY = actor.y;
+            lastT = performance.now();
+            moved = false;
+            petFired = false;
+            pendingMove = null;
+            if (moveRaf) {
+                win.cancelAnimationFrame?.(moveRaf);
+                moveRaf = 0;
+            }
+
+            clearTimeout(petTimer);
+            petTimer = setTimeout(() => {
+                if (!moved && lastT > 0 && !disposed) {
+                    petFired = true;
+                    startClip(actor, 'pet', 1600);
+                    spawnParticle('pinkHeart', actorCenterX(actor) - 6, -48, { sway: 4, vy: -1.0, maxLife: 18, size: 2 });
+                    renderAll();
+                }
+            }, 340);
+        };
+
+        const onMove = (e) => {
+            if (lastT === 0 || disposed) return;
+            if (!moved && Math.hypot(e.clientX - downX, e.clientY - downY) < 5) return;
+            pendingMove = { x: e.clientX, y: e.clientY };
+            if (!moveRaf) moveRaf = win.requestAnimationFrame(flushMove);
+        };
+
         const finishDrag = (e, cancelled = false) => {
             if (lastT === 0) return;
             clearTimeout(petTimer);
+            if (moveRaf) {
+                win.cancelAnimationFrame?.(moveRaf);
+                moveRaf = 0;
+            }
+            if (pendingMove && !cancelled) flushMove();
+            else pendingMove = null;
+
             const prevT = lastT;
             lastT = 0;
             try {
@@ -1821,7 +1882,7 @@ export function mountDualMascotStage(hostEl, options = {}) {
                 actor.dragging = false;
                 actor.el.removeAttribute('data-dragging');
                 const now = performance.now();
-                if (cancelled || now - prevT > 40) {
+                if (cancelled || now - prevT > 80) {
                     actor.vx = 0;
                     actor.vy = 0;
                 }
@@ -1884,6 +1945,11 @@ export function mountDualMascotStage(hostEl, options = {}) {
 
         cleanups.push(() => {
             clearTimeout(petTimer);
+            if (moveRaf) {
+                win.cancelAnimationFrame?.(moveRaf);
+                moveRaf = 0;
+            }
+            pendingMove = null;
             actor.el.removeEventListener('pointerdown', onDown);
             actor.el.removeEventListener('pointermove', onMove);
             actor.el.removeEventListener('pointerup', onUp);
@@ -1904,7 +1970,12 @@ export function mountDualMascotStage(hostEl, options = {}) {
     };
     const onFocus = () => {
         blurred = false;
-        dpr = readDpr();
+        const nextDpr = readDpr();
+        if (nextDpr !== dpr) {
+            dpr = nextDpr;
+            if (particles.length > 0) fxDirty = true;
+        }
+        refreshStageWidth();
         syncTimer();
         scheduleTheater();
         renderAll();
@@ -1912,15 +1983,49 @@ export function mountDualMascotStage(hostEl, options = {}) {
     const onVis = () => {
         syncTimer();
         if (shouldSleepVram()) reclaimVram();
-        else renderAll();
+        else {
+            refreshStageWidth();
+            if (particles.length > 0) fxDirty = true;
+            renderAll();
+        }
     };
     const onResize = () => {
-        dpr = readDpr();
-        const w = readStageWidth();
+        const nextDpr = readDpr();
+        if (nextDpr !== dpr) {
+            dpr = nextDpr;
+            if (particles.length > 0) fxDirty = true;
+        }
+        const w = refreshStageWidth();
         for (const a of both) a.x = clampX(a.x, w);
         separateGround();
         renderAll();
     };
+
+    const RO = win.ResizeObserver || globalThis.ResizeObserver;
+    if (typeof RO === 'function') {
+        try {
+            const stageRo = new RO(() => {
+                if (disposed) return;
+                const prev = cachedStageW;
+                const w = refreshStageWidth();
+                if (w !== prev) {
+                    for (const a of both) a.x = clampX(a.x, w);
+                    separateGround();
+                    renderAll();
+                }
+            });
+            stageRo.observe(hostEl);
+            cleanups.push(() => {
+                try {
+                    stageRo.disconnect();
+                } catch {
+                    /* 忽略 */
+                }
+            });
+        } catch {
+            /* 忽略 */
+        }
+    }
 
     win.addEventListener('blur', onBlur);
     win.addEventListener('focus', onFocus);
@@ -1933,6 +2038,7 @@ export function mountDualMascotStage(hostEl, options = {}) {
         doc.removeEventListener('visibilitychange', onVis);
     });
 
+    refreshStageWidth();
     resetHome(false);
     renderAll();
     syncTimer();
@@ -2130,6 +2236,8 @@ export function mountDualMascotStage(hostEl, options = {}) {
                 syncTimer();
                 reclaimVram();
             } else {
+                refreshStageWidth();
+                if (particles.length > 0) fxDirty = true;
                 syncTimer();
                 scheduleTheater();
                 renderAll();
@@ -2139,6 +2247,8 @@ export function mountDualMascotStage(hostEl, options = {}) {
             if (disposed) return;
             parked = false;
             blurred = false;
+            refreshStageWidth();
+            if (particles.length > 0) fxDirty = true;
             syncTimer();
             scheduleTheater();
             renderAll();

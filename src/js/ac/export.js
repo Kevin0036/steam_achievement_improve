@@ -24,6 +24,7 @@ import { createBadgeStamp, createTicketStub, isYearKey, normalizeSelection, year
 import { getTone, toneToCss } from './tone.js';
 import { loadBadge } from './badges.js';
 import { inspectCapsule, peekCapsule } from './capsule.js';
+import { isCustomArtUrl } from './model.js';
 import { STR } from './strings.js';
 
 const XHTML_NS = 'http://www.w3.org/1999/xhtml';
@@ -1151,7 +1152,7 @@ function ticketLabel(item) {
 
 async function prepareCard(doc, card) {
     const firstCapsule = card.art?.capsule?.[0];
-    if (!firstCapsule) return;
+    if (!firstCapsule || isCustomArtUrl(firstCapsule)) return;
     try {
         if (peekCapsule(doc, firstCapsule) === undefined) await inspectCapsule(doc, firstCapsule);
     } catch {

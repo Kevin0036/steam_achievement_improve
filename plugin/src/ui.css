@@ -81,6 +81,154 @@
     box-shadow: 0 0 8px rgba(243, 211, 138, 0.45);
 }
 
+/* ── 顶栏快捷操作与分级折叠列表 ────────────────────────────────────────── */
+
+.ac-plugin-quickbar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin-top: 12px;
+}
+
+.ac-plugin-quickbar__left {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 10px;
+}
+
+.ac-plugin-groups {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    margin-top: 14px;
+}
+
+.ac-plugin-group {
+    border: 1px solid rgba(255, 255, 255, 0.08);
+    border-radius: 12px;
+    background: rgba(255, 255, 255, 0.02);
+    overflow: hidden;
+    transition: border-color 160ms var(--ac-ease-out), background-color 160ms var(--ac-ease-out);
+}
+
+.ac-plugin-group.is-open {
+    border-color: rgba(243, 211, 138, 0.22);
+    background: rgba(255, 255, 255, 0.026);
+}
+
+.ac-plugin-group__head {
+    box-sizing: border-box;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    width: 100%;
+    padding: 11px 13px;
+    color: var(--ac-text);
+    font: inherit;
+    text-align: left;
+    cursor: pointer;
+    border: 0;
+    background: transparent;
+    transition: background-color 140ms var(--ac-ease-out);
+}
+
+.ac-plugin-group__head:hover,
+.ac-plugin-group__head:focus-visible {
+    background: rgba(255, 255, 255, 0.04);
+    outline: none;
+}
+
+.ac-plugin-group__meta {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    min-width: 0;
+}
+
+.ac-plugin-group__title {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    font-size: 12.5px;
+    font-weight: 600;
+    letter-spacing: 0.06em;
+    color: rgba(243, 211, 138, 0.92);
+}
+
+.ac-plugin-group__count {
+    padding: 1px 6px;
+    font-size: 10px;
+    font-weight: 500;
+    letter-spacing: 0.02em;
+    color: rgba(255, 255, 255, 0.5);
+    border: 1px solid rgba(255, 255, 255, 0.09);
+    border-radius: 999px;
+    background: rgba(255, 255, 255, 0.03);
+}
+
+.ac-plugin-group__summary {
+    font-size: 11px;
+    color: var(--ac-text-dim);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.ac-plugin-group__chev {
+    flex: none;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 22px;
+    height: 22px;
+    font-size: 12px;
+    color: rgba(243, 211, 138, 0.65);
+    border-radius: 6px;
+    transition: transform 180ms var(--ac-ease-out), color 140ms ease;
+}
+
+.ac-plugin-group.is-open .ac-plugin-group__chev {
+    transform: rotate(180deg);
+    color: rgba(243, 211, 138, 0.95);
+}
+
+.ac-plugin-group__body {
+    display: flex;
+    flex-direction: column;
+    gap: 7px;
+    padding: 2px 10px 11px;
+    border-top: 1px dashed rgba(255, 255, 255, 0.07);
+}
+
+.ac-plugin-group__body[hidden] {
+    display: none;
+}
+
+/* ── 子层级缩进（从属于父开关的二级设置项） ───────────────────────────── */
+
+.ac-plugin-children {
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    margin-left: 12px;
+    padding-left: 12px;
+    border-left: 1.5px solid rgba(243, 211, 138, 0.24);
+}
+
+.ac-plugin-children.is-disabled {
+    opacity: 0.55;
+    border-left-color: rgba(255, 255, 255, 0.12);
+}
+
+.ac-plugin-children .ac-set__row {
+    background: rgba(255, 255, 255, 0.018);
+}
+
 /* ── 分区与行 ─────────────────────────────────────────────────────────── */
 
 .ac-plugin-section {

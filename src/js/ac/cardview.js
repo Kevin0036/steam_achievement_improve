@@ -14,6 +14,7 @@
 import STR from './strings.js';
 import { PLACEHOLDER, absoluteUrl, inspectCapsule, peekCapsule, trimFrame } from './capsule.js';
 import { applyCoverEdit } from './coveredit.js';
+import { isCustomArtUrl } from './model.js';
 
 /* ── 小工具 ──────────────────────────────────────────────────────────── */
 
@@ -289,10 +290,12 @@ export function hiResCapsules(urls) {
 export function createCardBack(doc, card, { lite = false, hiRes = !lite } = {}) {
     const root = el(doc, 'div', 'ac-cb');
     const inner = el(doc, 'div', 'ac-cb__inner');
-    // 卡背用 2 倍图，大卡面上更清晰。书签翻阅时一闪而过的简化叶照旧用 1 倍图：
-    // 那时空中叠着很多叶，2 倍图的解码量是 4 倍，核显会掉帧
+    // 卡背用 2 倍图，大卡面上更清晰；但用户本机自定义封面（/customimages/）优先级必须高于 CDN 2 倍图。
+    // 书签翻阅时一闪而过的简化叶照旧用 1 倍图：那时空中叠着很多叶，2 倍图的解码量是 4 倍，核显会掉帧
     const base = card.art?.capsule ?? [];
-    const capsule = hiRes ? [...hiResCapsules(base), ...base] : base;
+    const custom = base.filter(isCustomArtUrl);
+    const official = custom.length > 0 ? base.filter((url) => !isCustomArtUrl(url)) : base;
+    const capsule = hiRes ? [...custom, ...hiResCapsules(official), ...official] : base;
     const rest = [...(card.art?.hero ?? []), ...(card.art?.header ?? [])];
     inner.append(capsuleImage(doc, capsule, rest, card.name));
     if (!lite) inner.append(el(doc, 'div', 'ac-cb__gloss', { 'aria-hidden': 'true' }));
@@ -305,14 +308,17 @@ export function createCardBack(doc, card, { lite = false, hiRes = !lite } = {}) 
 /**
  * 背面的竖版封面。加载出来之后体检一次（见 capsule.js）：
  *   · Steam 代生成的占位竖图（横版 header 贴在模糊背景上）→ 换成宽幅主视觉居中裁成竖版；
- *   · 自带一圈纯色边框 → 把边框裁掉。
+ *   · 自带一圈纯色边框 → 把边框裁掉；
+ *   · 用户主动在库里设置的本地自定义封面（/customimages/）跳过体检，原样尊重用户选图。
  * 体检结论有缓存，第二次起在图片加载的同一刻就生效。
  */
 function capsuleImage(doc, capsule, rest, alt) {
     const media = el(doc, 'div', 'ac-cb__media');
+    const customCandidates = new Set(capsule.filter(isCustomArtUrl).map((url) => absoluteUrl(doc, url)));
+    const officialCapsules = customCandidates.size > 0 ? capsule.filter((url) => !isCustomArtUrl(url)) : capsule;
 
-    // 已知是占位图的，直接不走竖版封面这条链
-    if (capsule.some((url) => peekCapsule(doc, url) === PLACEHOLDER)) {
+    // 没有自定义封面且已知官方封面是占位图的，直接跳过官方竖图链
+    if (customCandidates.size === 0 && officialCapsules.some((url) => peekCapsule(doc, url) === PLACEHOLDER)) {
         const art = artImage(doc, rest, 'ac-cb__art', alt);
         trackArtRatio(art, 2 / 3);
         media.append(art);
@@ -321,7 +327,7 @@ function capsuleImage(doc, capsule, rest, alt) {
 
     const img = artImage(doc, [...capsule, ...rest], 'ac-cb__art', alt);
     trackArtRatio(img, 2 / 3);
-    const candidates = new Set(capsule.map((url) => absoluteUrl(doc, url)));
+    const candidates = new Set(officialCapsules.map((url) => absoluteUrl(doc, url)));
 
     const apply = (verdict) => {
         if (verdict === PLACEHOLDER) {
@@ -335,8 +341,9 @@ function capsuleImage(doc, capsule, rest, alt) {
 
     img.addEventListener('load', () => {
         const url = img.currentSrc || img.src;
-        // 已经退到主视觉 / 横幅了，就不是竖版封面，不用体检
-        if (!url || !candidates.has(absoluteUrl(doc, url))) return;
+        const abs = url ? absoluteUrl(doc, url) : '';
+        // 自定义本地封面或已退到主视觉 / 横幅时，不做官方竖图体检
+        if (!abs || customCandidates.has(abs) || !candidates.has(abs)) return;
         const known = peekCapsule(doc, url);
         if (known !== undefined) apply(known);
         else inspectCapsule(doc, url).then(apply);

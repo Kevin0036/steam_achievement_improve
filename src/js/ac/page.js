@@ -24,6 +24,7 @@ import { createBook } from './book.js';
 import { openBorrowRoom } from './borrowroom.js';
 import { borrowErrorSummary, showBorrowError } from './borrowerror.js';
 import { openExportDialog } from './export.js';
+import { openHiddenCardsDialog } from './hiddencards.js';
 import {
     markOnboardingSeen,
     markTreeNoticeSeen,
@@ -35,7 +36,7 @@ import {
 import { applyBadgeLine, readReading, TREE_FEATURE } from './reading.js';
 import { openReadingSettings } from './readingpanel.js';
 import { yearKeyOf } from './yearpages.js';
-import { cardBeforeUpgrade, sortCards } from './model.js';
+import { cardBeforeUpgrade, sortCards, stripCustomArt } from './model.js';
 import { debugState, mountDebugPanel } from './debugpanel.js';
 import { createCardView, createYearSnapshot, sameYearSnapshot } from './view.js';
 import { tagged } from './utils.js';
@@ -610,8 +611,8 @@ export function Page({ onClose } = {}) {
                 return;
             }
             if (typeof onClose !== 'function') return;
-            // 插件更新弹窗自己处理 Esc，不能把它连同卡包一起关掉
-            if (hostRef.current?.ownerDocument?.querySelector('.ac-update')) return;
+            // 插件更新弹窗 / 隐藏卡片弹窗自己处理 Esc，不能把它连同卡包一起关掉
+            if (hostRef.current?.ownerDocument?.querySelector('.ac-update, .ac-hidden')) return;
             // 借阅室自己处理 Esc（关设置 / 关借来的册子 / 关房间）
             if (hostRef.current?.ownerDocument?.querySelector('.ac-borrow')) return;
             // 封面取景 / 新手引导开着时 Esc 只关这一层
@@ -652,14 +653,24 @@ export function Page({ onClose } = {}) {
         if (borrowOpenRef.current) return;
 
         const binding = currentBinding();
-        const orderedView = viewRef.current.select(state.cards, {
+        const reading = readReading();
+        const customCovers = reading.customCovers !== false;
+        const hiddenSet = new Set(state.hiddenAppids ?? []);
+        let visibleCards = hiddenSet.size > 0
+            ? state.cards.filter((card) => !hiddenSet.has(card.appid))
+            : state.cards;
+        if (!customCovers) {
+            visibleCards = visibleCards.map(stripCustomArt);
+        }
+        const orderedView = viewRef.current.select(visibleCards, {
             binding,
             freezeOrder: state.dates.running,
             manualRevision: state.manualRevision,
         });
         const ordered = orderedView.cards;
         orderedRef.current = ordered;
-        const phase = state.phase === 'ready' && ordered.length === 0 ? 'empty' : state.phase;
+        const allHidden = state.phase === 'ready' && state.cards.length > 0 && ordered.length === 0;
+        const phase = allHidden ? 'all-hidden' : state.phase === 'ready' && ordered.length === 0 ? 'empty' : state.phase;
         const perPage = currentPerPage();
 
         const destroyBook = () => {
@@ -690,7 +701,19 @@ export function Page({ onClose } = {}) {
             destroyBook();
             // 同一个状态页只画一次，别让每次 store 通知都重建 DOM
             if (builtRef.current.state !== phase) {
-                const props = statePageProps(phase, state, onRetry);
+                const props = phase === 'all-hidden'
+                    ? {
+                          title: STR.hidden.allHiddenTitle,
+                          desc: STR.hidden.allHiddenDesc,
+                          action: {
+                              label: STR.hidden.allHiddenAction,
+                              onClick: () => {
+                                  const doc = hostRef.current?.ownerDocument ?? document;
+                                  openHiddenCardsDialog(hostRef.current ?? doc.body, { mount: doc.body });
+                              },
+                          },
+                      }
+                    : statePageProps(phase, state, onRetry);
                 renderStatePage(host, props);
                 builtRef.current.state = phase;
             } else if (phase === 'error') {
@@ -703,7 +726,6 @@ export function Page({ onClose } = {}) {
         const ownerKey = `${state.owner?.persona ?? ''}|${state.owner?.avatar ?? ''}`;
         const showStats = currentTitleStats();
         const yearPages = currentYearPages();
-        const reading = readReading();
         const yearTree = TREE_FEATURE && yearPages && reading.tree;
         const yearIndex = yearPages && reading.tabs;
         const yearTarget = reading.target;
@@ -716,16 +738,23 @@ export function Page({ onClose } = {}) {
                 builtRef.current.yearPages !== yearPages ||
                 builtRef.current.yearTree !== yearTree ||
                 builtRef.current.yearIndex !== yearIndex ||
-                builtRef.current.yearTarget !== yearTarget)
+                builtRef.current.yearTarget !== yearTarget ||
+                builtRef.current.customCovers !== customCovers)
         ) {
             // 昵称/头像晚到了，或单页数量 / 装订方式 / 扉页统计 / 年份页 / 阅读设置改了：整册重画一次
             destroyBook();
         }
 
-        // 设置重建可能中止正在播放的入册动画；按重建后的令牌重新隐藏待入册卡。
-        const pendingIds = introRef.current ? null : state.intro.appids;
+        // 设置重建可能中止正在播放的入册动画；按重建后的令牌重新隐藏待入册卡（同时跳过被用户隐藏的卡）。
+        const rawPendingIds = introRef.current ? null : state.intro.appids;
+        const pendingIds = rawPendingIds && hiddenSet.size > 0
+            ? rawPendingIds.filter((id) => !hiddenSet.has(id))
+            : rawPendingIds;
         // 等着翻新的卡先按翻新前的样子摆（蓝徽章、只算本体的杯数），蓝紫徽章留给动画揭晓
-        const upgrades = upgradeRef.current ? null : (state.upgrade?.changes ?? NO_UPGRADES);
+        const rawUpgrades = upgradeRef.current ? null : (state.upgrade?.changes ?? NO_UPGRADES);
+        const upgrades = rawUpgrades && hiddenSet.size > 0
+            ? rawUpgrades.filter((change) => !hiddenSet.has(change.appid))
+            : rawUpgrades;
         let filtered = shownRef.current;
         if (!filtered || filtered.view !== orderedView || filtered.pendingIds !== pendingIds || filtered.upgrades !== upgrades) {
             const pending = new Set(pendingIds ?? []);
@@ -786,6 +815,7 @@ export function Page({ onClose } = {}) {
                 yearTree,
                 yearIndex,
                 yearTarget,
+                customCovers,
                 yearSig: yearPages ? createYearSnapshot(shown, yearKeyOf) : null,
                 yearCards: shown,
                 manualRevision: state.manualRevision,
@@ -850,7 +880,10 @@ export function Page({ onClose } = {}) {
         }
 
         // DLC 成就集合也打通了：入册动画播完（或者本来就没有新卡）、客户端数据到了，再播徽章翻新
-        const changes = state.upgrade?.changes ?? NO_UPGRADES;
+        const rawChanges = state.upgrade?.changes ?? NO_UPGRADES;
+        const changes = hiddenSet.size > 0
+            ? rawChanges.filter((change) => !hiddenSet.has(change.appid))
+            : rawChanges;
         if (changes.length > 0 && !introRef.current && pending.size === 0 && !upgradeRef.current && !state.fromCache) {
             const book = bookRef.current;
             const token = { appids: new Set(changes.map(change => change.appid)) };
