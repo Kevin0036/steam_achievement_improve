@@ -1,5 +1,5 @@
 /**
- * 成就收藏册 · 功能 A 的社区页面侧入口
+ * 成就收藏册 · 社区页面与商店年度回顾的共用入口
  *
  * 这是 skin.json 里 `MatchRegexString: "https://steamcommunity\\.com(/.*)?"`
  * 那一条的 TargetJs，与 SpaceTheme 使用完全相同的匹配规则与机制。
@@ -10,6 +10,7 @@
  */
 
 import { SHOWCASE } from './selectors.js';
+import { mountReplay } from './replay.js';
 import { enhanceShowcase } from './showcase.js';
 import { banner, debounce, log, warn, Disposables, tagged, waitFor } from './utils.js';
 
@@ -19,6 +20,10 @@ const VERSION = '1.1.0';
 const out = tagged('profile');
 
 (async function main() {
+    if (location.hostname === 'store.steampowered.com') {
+        if (/^\/replay(?:\/|$)/.test(location.pathname)) mountReplay();
+        return;
+    }
     const disposables = new Disposables();
 
     // 这一层只为「不要在没有展柜的页面上做事」——先确认页面里出现过展柜的信号。

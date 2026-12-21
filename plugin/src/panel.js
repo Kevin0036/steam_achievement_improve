@@ -493,7 +493,7 @@ function buildPanelComponent(React) {
                         row(
                             React,
                             '底部栏像素桌宠',
-                            '在 Steam 库界面底部「管理下载」长条上缘放两只像素小宠物，支持戳一戳、抚摸、投喂与拖拽（切到商店 / 资料页自动隐藏休眠）。',
+                            '小橙蟹、小紫猫和小白龙会在游戏库底栏活动。点击戳一戳，长按抚摸，右键投喂，还可以拖动它们叠在一起。',
                             toggle(
                                 React,
                                 '底部栏像素桌宠',
@@ -501,7 +501,7 @@ function buildPanelComponent(React) {
                                 (checked) => patch(OPTIONS.bottomPets, checked ? '开启' : '关闭'),
                                 false,
                             ),
-                            '彩蛋',
+                            '御三家',
                         ),
                     ],
                 }),

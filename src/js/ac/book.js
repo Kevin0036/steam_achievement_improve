@@ -39,6 +39,7 @@
  */
 
 import STR from './strings.js';
+import { inspectCard, watchPull } from './inspect.js';
 import { artImage, createCardBack, createCardFront, createCardStats, createSetsRule, formatSerial, formatSerialRange, setCardStats } from './cardview.js';
 import { applyCoverEdit, flushCoverEdits, getBack, getFront, resetCover, setBack, setCoverOverrides, setFront } from './coveredit.js';
 import { getTone, peekTone, toneToCss } from './tone.js';
@@ -73,6 +74,8 @@ const KEEP_BEHIND = 2;
 const KEEP_AHEAD = 2;
 const TILT_X = 11; // 上下最大倾角（deg）
 const TILT_Y = 14; // 左右最大倾角（deg）
+const FILM_TILT_X = 4.4;
+const FILM_TILT_Y = 5;
 
 /** 书口年份索引：一列最多放这么多个标签，再多就折叠成「…」；尺寸单位都是 cqh */
 const TAB_MAX = 12;
@@ -110,13 +113,17 @@ function el(doc, tag, className, attrs) {
     return node;
 }
 
-/** 已翻 / 未翻页数 → 书口厚度档位（0–4） */
-function depthLevel(count) {
-    if (count <= 0) return 0;
-    if (count <= 2) return 1;
-    if (count <= 8) return 2;
-    if (count <= 20) return 3;
-    return 4;
+/** 固定的两块纸边只在翻页时更新：总厚度按对数压缩，左右两侧按实际叶数占比线性切分。 */
+function setBlockDepth(block, leaves, total) {
+    const key = `${leaves}/${total}`;
+    if (block.dataset.leavesKey === key) return;
+    block.dataset.leavesKey = key;
+    block.dataset.leaves = String(leaves);
+    const totalDepth = Math.min(2.6, Math.max(0.8, 0.42 * Math.log2(total + 1)));
+    const ratio = total > 0 ? leaves / total : 0;
+    const width = Math.max(0.25, totalDepth * ratio);
+    block.style.setProperty('--block-depth', `${width.toFixed(4)}cqh`);
+    block.style.setProperty('--block-bottom', `${(0.3 + width * 0.11).toFixed(4)}cqh`);
 }
 
 /**
@@ -381,6 +388,8 @@ export function createBook(container, { cards, owner = {}, perPage: requestedPer
     /** 封面取景编辑器（同一时间只有一个）；coverHold 是「右键按住」的计时器 */
     let coverEditor = null;
     let coverHold = null;
+    let inspection = null;
+    let cancelDrag = null;
     /** 滚轮：累计的滚动距离，以及排队等着翻的页（+1 向前 / -1 向后） */
     let wheelAccum = 0;
     let wheelQueue = [];
@@ -422,6 +431,8 @@ export function createBook(container, { cards, owner = {}, perPage: requestedPer
         'aria-label': STR.book.bookmark,
     });
     const board = el(doc, 'div', 'ac-book__board', { 'aria-hidden': 'true' });
+    const leftBlock = el(doc, 'div', 'ac-book__block ac-book__block--left', { 'aria-hidden': 'true' });
+    const rightBlock = el(doc, 'div', 'ac-book__block ac-book__block--right', { 'aria-hidden': 'true' });
     const pages = el(doc, 'div', 'ac-book__pages');
     const live = el(doc, 'div', 'ac-sr-only', { 'aria-live': 'polite' });
     const tabStrips = tabsMode
@@ -437,7 +448,7 @@ export function createBook(container, { cards, owner = {}, perPage: requestedPer
     const endPage = buildEndPage();
     pages.append(titlePage, endPage);
     renderTitleStats();
-    book.append(ribbon, board, pages);
+    book.append(ribbon, board, leftBlock, rightBlock, pages);
     if (tabStrips) {
         tabStrips.left.addEventListener('click', onTabClick);
         tabStrips.right.addEventListener('click', onTabClick);
@@ -564,6 +575,8 @@ export function createBook(container, { cards, owner = {}, perPage: requestedPer
             'data-side': side,
             'data-index': String(i),
             'data-appid': String(card.appid),
+            'aria-keyshortcuts': 'Enter Space',
+            'aria-description': STR.inspect.open,
             'aria-label': faceUp ? STR.card.front(card.name) : STR.card.back(card.name),
         });
         const tilt = el(doc, 'div', 'ac-card__tilt');
@@ -695,6 +708,13 @@ export function createBook(container, { cards, owner = {}, perPage: requestedPer
             }
             face.append(slot);
         }
+        // 整页一层的透明护卡膜（遮罩在 CSS 里只留窗口，反光带是里面唯一的子节点）。
+        // 简化叶 / 高速叶完全不建；html[data-ac-film="off"] 时由 CSS 隐藏
+        if (!lite) {
+            const film = el(doc, 'div', 'ac-page__film', { 'aria-hidden': 'true' });
+            film.append(el(doc, 'i', 'ac-film__band'));
+            face.append(film);
+        }
         // 编号按页序连续：第 1 页是 No.001，往后递增；年份分页不会让一页跨年
         face.append(el(doc, 'div', 'ac-page__folio', { text: page.folio, 'aria-hidden': 'true' }));
         shade(face);
@@ -792,8 +812,8 @@ export function createBook(container, { cards, owner = {}, perPage: requestedPer
         syncYearTabs();
 
         // 书口厚度：最新优先是左边越翻越薄、右边越翻越厚；顺序入册正好相反
-        book.dataset.leftDepth = String(depthLevel(sequential ? k : total - k));
-        book.dataset.rightDepth = String(depthLevel(sequential ? total - k : k));
+        setBlockDepth(leftBlock, sequential ? k : total - k, total);
+        setBlockDepth(rightBlock, sequential ? total - k : k, total);
         book.toggleAttribute('data-at-start', k === 0);
         book.toggleAttribute('data-at-end', k === total);
     }
@@ -862,6 +882,7 @@ export function createBook(container, { cards, owner = {}, perPage: requestedPer
 
     /** 摊开到某一年的年份页（不播翻页动画，和书口标签的用法一致） */
     function jumpToYear(key) {
+        if (inspection) return;
         if (!tabsMode || disposed || busy || introducing || coverEditor || riffleStage) return;
         const entry = yearEntries.find((item) => item.key === key);
         if (!entry) return;
@@ -938,6 +959,7 @@ export function createBook(container, { cards, owner = {}, perPage: requestedPer
 
     /** 可见窗口整个重建（换了卡片顺序 / 跳到别处时） */
     function rebuild() {
+        cancelInspection();
         coverEditor?.close(true);
         cancelFlight();
         for (const leaf of leaves.values()) leaf.remove();
@@ -966,12 +988,14 @@ export function createBook(container, { cards, owner = {}, perPage: requestedPer
               ? leaves.get(spread)?.querySelector('.ac-leaf__face--front')
               : endPage;
 
-    function later(fn, ms) {
+    function later(fn, ms, localTimers) {
         const id = win.setTimeout(() => {
             timers.delete(id);
+            localTimers?.delete(id);
             fn();
         }, ms);
         timers.add(id);
+        localTimers?.add(id);
     }
 
     const wait = (ms) => new Promise((resolve) => later(resolve, ms));
@@ -1034,6 +1058,8 @@ export function createBook(container, { cards, owner = {}, perPage: requestedPer
     }
 
     function turn(dir) {
+        if (inspection) return;
+        stopDrag();
         if (busy || disposed || introducing || coverEditor) return;
         const focusAfter = album.contains(doc.activeElement);
         flip(dir).then((moved) => {
@@ -1053,6 +1079,12 @@ export function createBook(container, { cards, owner = {}, perPage: requestedPer
      * 否则手已经停了书还在翻。反向滚动清掉还没翻的页，空中的页加速落下后立刻改向。
      */
     function onWheel(event) {
+        if (inspection) {
+            event.preventDefault();
+            event.stopPropagation();
+            return;
+        }
+        stopDrag();
         if (disposed || introducing || event.ctrlKey) return;
         if (coverEditor) {
             coverEditor.wheel(event);
@@ -1672,6 +1704,7 @@ export function createBook(container, { cards, owner = {}, perPage: requestedPer
 
     let hovered = null;
     let hoveredRect = null;
+    let hoveredFilm; // undefined = 还没取；null = 这一页没有膜（简化叶 / 年份页）
     let frame = 0;
     let pending = null;
 
@@ -1685,28 +1718,39 @@ export function createBook(container, { cards, owner = {}, perPage: requestedPer
         if (!rect.width || !rect.height) return;
         const px = Math.min(1, Math.max(0, (x - rect.left) / rect.width));
         const py = Math.min(1, Math.max(0, (y - rect.top) / rect.height));
+        if (hoveredFilm === undefined) {
+            hoveredFilm = hovered.closest('.ac-page')?.querySelector(':scope > .ac-page__film') ?? null;
+        }
+        // 预览可原地切换膜；只缓存节点，不缓存开关。膜下卡片只能轻微翘动。
+        const underFilm = hoveredFilm && doc.documentElement.dataset.acFilm !== 'off';
         const s = hovered.style;
-        s.setProperty('--rx', `${((0.5 - py) * 2 * TILT_X).toFixed(2)}deg`);
-        s.setProperty('--ry', `${((px - 0.5) * 2 * TILT_Y).toFixed(2)}deg`);
-        s.setProperty('--mx', `${(px * 100).toFixed(1)}%`);
-        s.setProperty('--my', `${(py * 100).toFixed(1)}%`);
-        // 纯数字版本给 CSS calc() 用（阴影偏移、边框流光）
-        s.setProperty('--px', px.toFixed(3));
-        s.setProperty('--py', py.toFixed(3));
+        s.setProperty('--rx', `${((0.5 - py) * 2 * (underFilm ? FILM_TILT_X : TILT_X)).toFixed(2)}deg`);
+        s.setProperty('--ry', `${((px - 0.5) * 2 * (underFilm ? FILM_TILT_Y : TILT_Y)).toFixed(2)}deg`);
+        // 四卡页共用静止光带，避免悬停一张卡时重合成整页。
+        if (underFilm && perPage === 1 && !reduceMotion?.matches) {
+            hoveredFilm.style.setProperty('--film-fx', ((px - 0.5) * 2).toFixed(3));
+            hoveredFilm.style.setProperty('--film-fy', ((py - 0.5) * 2).toFixed(3));
+        }
     }
 
     function resetTilt() {
         if (!hovered) return;
         hovered.removeAttribute('data-hover');
         hovered.closest('.ac-slot')?.removeAttribute('data-hover');
-        for (const prop of ['--rx', '--ry', '--mx', '--my', '--px', '--py']) hovered.style.removeProperty(prop);
+        hovered.style.removeProperty('--rx');
+        hovered.style.removeProperty('--ry');
+        if (hoveredFilm) {
+            hoveredFilm.style.removeProperty('--film-fx');
+            hoveredFilm.style.removeProperty('--film-fy');
+        }
+        hoveredFilm = undefined;
         hovered = null;
         hoveredRect = null;
         pending = null;
     }
 
     function onPointerMove(event) {
-        if (busy || introducing || coverEditor || event.pointerType === 'touch') return;
+        if (inspection || busy || introducing || coverEditor || event.pointerType === 'touch') return;
         const card = event.target.closest?.('.ac-card');
         if (card !== hovered) {
             resetTilt();
@@ -1731,6 +1775,29 @@ export function createBook(container, { cards, owner = {}, perPage: requestedPer
         hoveredRect = null;
     }
 
+    function stopDrag() {
+        cancelDrag?.();
+        cancelDrag = null;
+    }
+
+    function cancelInspection() {
+        stopDrag();
+        inspection?.();
+    }
+
+    function inspect(source) {
+        stopDrag();
+        if (inspection || busy || disposed || introducing || coverEditor || riffleStage || pull || flight) return;
+        if (!source?.isConnected || source.tabIndex !== 0 || !source.closest('.ac-slot')) return;
+        cancelCoverHold();
+        resetWheel();
+        resetTilt();
+        inspection = inspectCard({
+            book, source, card: list[Number(source.dataset.index)], owner, applyTone, reduceMotion,
+            onExit: () => { inspection = null; },
+        });
+    }
+
     function activate(card) {
         if (coverEditor || !card || card.tabIndex !== 0) return;
         turn(card.dataset.side === 'front' ? 1 : -1);
@@ -1738,6 +1805,7 @@ export function createBook(container, { cards, owner = {}, perPage: requestedPer
 
     /** 本年目录点一行：直接摊开到那张卡 */
     function jumpToCard(index) {
+        if (inspection) return;
         if (busy || disposed || introducing) return;
         resetTilt();
         k = clampLeaf(spreadOfIndex(index));
@@ -1746,7 +1814,7 @@ export function createBook(container, { cards, owner = {}, perPage: requestedPer
     }
 
     function onClick(event) {
-        if (coverEditor) return;
+        if (inspection || coverEditor) return;
         const { target } = event;
         const card = target.closest?.('.ac-card');
         if (card) {
@@ -1762,12 +1830,21 @@ export function createBook(container, { cards, owner = {}, perPage: requestedPer
     }
 
     function onPointerDown(event) {
-        if (readOnly || disposed || busy || introducing || coverEditor || riffleStage) return;
-        if (event.button !== 2 || event.pointerType === 'touch') return;
+        if (disposed || busy || introducing || coverEditor || riffleStage || inspection || pull) return;
         const card = event.target.closest?.('.ac-card');
         if (!card || card.tabIndex !== 0) return;
-        event.preventDefault();
-        startCoverHold(card, event);
+        stopDrag();
+        if (event.button === 0 && event.isPrimary !== false) {
+            cancelCoverHold();
+            cancelDrag = watchPull(event, () => inspect(card));
+        } else if (!readOnly && event.button === 2 && event.pointerType !== 'touch') {
+            event.preventDefault();
+            startCoverHold(card, event);
+        }
+    }
+
+    function onDragStart(event) {
+        if (event.target.closest?.('.ac-slot > .ac-card')) event.preventDefault();
     }
 
     /** 卡片上的右键菜单一律吞掉：右键长按是取景入口，短按也不该弹 Steam 的菜单 */
@@ -1780,7 +1857,7 @@ export function createBook(container, { cards, owner = {}, perPage: requestedPer
         const card = event.target.closest?.('.ac-card');
         if (!card) return;
         event.preventDefault();
-        activate(card);
+        if (!event.repeat) inspect(card);
     }
 
     /* ── 书签：点一下 / 往下拉，快速掠向离得最远的一端 ─────────────────────
@@ -1996,6 +2073,7 @@ export function createBook(container, { cards, owner = {}, perPage: requestedPer
     }
 
     function onRibbonPointerDown(event) {
+        if (inspection) return;
         if (disposed || introducing || busy || coverEditor || event.button > 0) return;
         event.preventDefault();
         pull = { id: event.pointerId, y: event.clientY, dy: 0 };
@@ -2044,6 +2122,7 @@ export function createBook(container, { cards, owner = {}, perPage: requestedPer
     }
 
     function onRibbonKeyDown(event) {
+        if (inspection) return;
         if (event.key !== 'Enter' && event.key !== ' ') return;
         event.preventDefault();
         riffleToFarEnd();
@@ -2052,6 +2131,7 @@ export function createBook(container, { cards, owner = {}, perPage: requestedPer
     pages.addEventListener('pointermove', onPointerMove);
     pages.addEventListener('pointerleave', onPointerLeave);
     pages.addEventListener('pointerdown', onPointerDown);
+    pages.addEventListener('dragstart', onDragStart);
     pages.addEventListener('contextmenu', onContextMenu);
     pages.addEventListener('click', onClick);
     pages.addEventListener('keydown', onKeyDown);
@@ -2069,9 +2149,11 @@ export function createBook(container, { cards, owner = {}, perPage: requestedPer
     /* ── 新卡入册 ─────────────────────────────────────────────────────── */
 
     /** Web Animations 的小封装：结束（或被取消）时 resolve，销毁书本时统一取消 */
-    function play(node, keyframes, options) {
+    function play(node, keyframes, options, localAnimations) {
         const anim = node.animate(keyframes, { fill: 'both', ...options });
         animations.add(anim);
+        // fill: both 在 finished 后仍接管真卡。保留本次入册的引用，由 cleanup 统一 cancel。
+        localAnimations?.add(anim);
         return anim.finished.then(
             () => true,
             () => false,
@@ -2147,9 +2229,20 @@ export function createBook(container, { cards, owner = {}, perPage: requestedPer
     }
 
     /**
+     * 读取入册物理来处。只有 html[data-ac-origin=a|b|c] 是显式选择，其余（含没有属性的正式默认）都返回 'default'：
+     * 标准档走原版流畅演出，厚重档走来处 B（卡套抽出）。
+     */
+    function introOriginOf() {
+        const value = doc.documentElement?.dataset?.acOrigin?.toLowerCase();
+        return value === 'a' || value === 'b' || value === 'c' ? value : 'default';
+    }
+
+    /**
      * 一张新卡入册。按游玩时长分三档（见 introfx.js）：闪电、标准、厚重。
-     * 标准档：背面朝上从书的正中浮现 → 翻到正面（星芒炸开、流光扫过）→ 落进卡槽。
-     * 卡槽在右页，卡面也是正面朝上，落下去不用再翻一次。
+     * 标准档（无显式来处，正式默认）：原版演出，背面朝上从书中央浮现 → 翻到正面（星芒炸开、流光扫过）→ 落进卡槽。
+     * 标准档（显式 a/b/c）：背面朝上按物理来处进场 → 翻到正面 → 末段侧开入膜落槽。
+     * 厚重档：默认来处 B；显式 a/b/c 时按所选来处。
+     * 两种装订都把完整正面放在右页，落下去不用再翻一次。
      */
     async function fly(i) {
         const card = list[i];
@@ -2165,6 +2258,7 @@ export function createBook(container, { cards, owner = {}, perPage: requestedPer
             }
         };
 
+        if (reduceMotion?.matches) return reveal();
         const box = book.getBoundingClientRect();
         const at = slot?.getBoundingClientRect();
         if (!at?.width || !box.width) return reveal();
@@ -2176,12 +2270,14 @@ export function createBook(container, { cards, owner = {}, perPage: requestedPer
         const cy = box.height / 2 - (y + at.height / 2);
         // 单页一张时卡槽高 74cqh，此时 u 恰好是 1cqh；单页四张时等比缩小
         const u = at.height / SLOT_HEIGHT_CQH;
+        const film = slot.closest('.ac-page')?.querySelector('.ac-page__film') ?? null;
+        const realCard = slot.querySelector('.ac-card') ?? null;
 
         const veil = el(doc, 'div', 'ac-intro-veil', { 'aria-hidden': 'true' });
         const burst = el(doc, 'div', 'ac-intro-burst', { 'aria-hidden': 'true' });
         burst.style.width = `${128 * u}px`;
         const stage = el(doc, 'div', 'ac-intro', { 'aria-hidden': 'true' });
-        stage.style.cssText = `left:${x}px;top:${y}px;width:${at.width}px;height:${at.height}px`;
+        stage.style.cssText = `left:${x}px;top:${y}px;width:${at.width}px;height:${at.height}px;visibility:hidden`;
         const mover = el(doc, 'div', 'ac-intro__card');
         const shadow = el(doc, 'div', 'ac-intro__shadow');
         shadow.style.filter = `blur(${2.6 * u}px)`;
@@ -2194,143 +2290,582 @@ export function createBook(container, { cards, owner = {}, perPage: requestedPer
         front.firstChild.append(sheen);
         flipper.append(front, back);
         mover.append(shadow, flipper);
-        mover.style.opacity = '0'; // 图还没加载好之前先藏着
         stage.append(mover);
         applyTone(front, card);
         book.append(stage);
 
-        await imagesReady(stage);
-        if (disposed) return;
-
-        const tier = introTierOf(card);
-        // 快速通关有两种演出轮流播，音效跟着演出走
-        const act = tier === 'fast' ? (introFastStyle?.() ?? nextFastAct(win)) : tier;
         const extras = [];
-        book.insertBefore(veil, stage);
-        book.insertBefore(burst, stage);
-        const pose = (dx, dy, scale, rotate = 0) => `translate(${dx}px, ${dy}px) rotate(${rotate}deg) scale(${scale})`;
+        const flyTimers = new Set();
+        const flyAnims = new Set();
+        let cleaned = false;
 
-        const playStandard = () => {
-            const { appear, flipAt, flip: flipMs, hold, fly: flyMs } = INTRO;
-            const revealAt = flipAt + flipMs * 0.5;
-            const flyAt = flipAt + flipMs + hold;
-            const end = flyAt + flyMs;
-            const sparks = sparkBurst(u, revealAt - 60);
-            book.insertBefore(sparks, stage);
-            extras.push(sparks);
+        const playLocal = (node, keyframes, options) => play(node, keyframes, options, flyAnims);
 
-            const at01 = (ms) => ms / end;
+        const clearInserting = () => {
+            slot.removeAttribute('data-inserting');
+            film?.removeAttribute('data-inserting');
+        };
 
-            play(veil, [{ opacity: 0 }, { opacity: 1, offset: at01(appear) }, { opacity: 1, offset: at01(flyAt) }, { opacity: 0 }], {
-                duration: end,
-                easing: 'linear',
-            });
-            play(
-                burst,
-                [
-                    { opacity: 0, transform: 'translate(-50%, -50%) rotate(0deg) scale(0.55)' },
-                    { opacity: 0.5, transform: 'translate(-50%, -50%) rotate(6deg) scale(0.85)', offset: at01(appear) },
-                    { opacity: 1, transform: 'translate(-50%, -50%) rotate(16deg) scale(1.08)', offset: at01(revealAt + 120) },
-                    { opacity: 0.75, transform: 'translate(-50%, -50%) rotate(24deg) scale(1)', offset: at01(flyAt) },
-                    { opacity: 0, transform: 'translate(-50%, -50%) rotate(32deg) scale(1.2)' },
-                ],
-                { duration: end, easing: 'linear' },
-            );
-            play(
-                shadow,
-                [
-                    { opacity: 0, transform: `translateY(${7 * u}px) scaleX(1)` },
-                    { opacity: 0.8, transform: `translateY(${6 * u}px) scaleX(1)`, offset: at01(flipAt), easing: 'cubic-bezier(.6,0,.4,1)' },
-                    { opacity: 0.8, transform: `translateY(${6 * u}px) scaleX(0.1)`, offset: at01(revealAt), easing: 'cubic-bezier(.6,0,.4,1)' },
-                    { opacity: 0.8, transform: `translateY(${6 * u}px) scaleX(1)`, offset: at01(flipAt + flipMs) },
-                    { opacity: 0.8, transform: `translateY(${6 * u}px) scaleX(1)`, offset: at01(flyAt), easing: 'cubic-bezier(.55,0,.25,1)' },
-                    { opacity: 0.4, transform: `translateY(${1 * u}px) scaleX(0.97)` },
-                ],
-                { duration: end },
-            );
-            play(
-                flipper,
-                [
-                    { transform: 'rotateY(180deg)' },
-                    { transform: 'rotateY(180deg)', offset: at01(flipAt), easing: 'cubic-bezier(.62,0,.3,1)' },
-                    { transform: 'rotateY(-8deg)', offset: at01(flipAt + flipMs * 0.82), easing: 'ease-out' },
-                    { transform: 'rotateY(0deg)', offset: at01(flipAt + flipMs) },
-                    { transform: 'rotateY(0deg)' },
-                ],
-                { duration: end },
-            );
-            play(sheen.firstChild, [{ transform: 'translateX(-160%) skewX(-18deg)' }, { transform: 'translateX(330%) skewX(-18deg)' }], {
-                duration: 760,
-                delay: flipAt + flipMs * 0.7,
-                easing: 'cubic-bezier(.3,.1,.3,1)',
-            });
-            return play(
+        const cleanup = () => {
+            if (cleaned) return;
+            cleaned = true;
+            for (const id of flyTimers) {
+                win.clearTimeout(id);
+                timers.delete(id);
+            }
+            flyTimers.clear();
+            for (const anim of flyAnims) {
+                anim.cancel();
+                animations.delete(anim);
+            }
+            flyAnims.clear();
+            clearInserting();
+            for (const node of [veil, burst, ...extras, stage]) node.remove();
+        };
+
+        try {
+            await imagesReady(stage);
+            if (disposed) return;
+
+            const tier = introTierOf(card);
+            // 快速通关有两种演出轮流播，音效跟着演出走
+            const act = tier === 'fast' ? (introFastStyle?.() ?? nextFastAct(win)) : tier;
+            const origin = introOriginOf();
+            stage.style.visibility = '';
+            book.insertBefore(veil, stage);
+            book.insertBefore(burst, stage);
+            const pose = (dx, dy, scale, rotate = 0) => `translate(${dx}px, ${dy}px) rotate(${rotate}deg) scale(${scale})`;
+
+            /* ── 轨迹采样 ──────────────────────────────────────────────────────
+               来处与入膜的轨迹先在这里写成连续函数（位置、速度处处连续），再按约 16ms 一个点采成线性关键帧。
+               替身、膜下真卡、膜面推光共用同一组时间点与同一个取整，所以任何一帧三者的位移都完全相同，
+               袋口接缝不会漂，也不会因为两条缓动曲线不一致而在袋口上方停顿。 */
+            const hermite = (p0, v0, p1, v1, T, s) => {
+                const s2 = s * s;
+                const s3 = s2 * s;
+                return (2 * s3 - 3 * s2 + 1) * p0 + (s3 - 2 * s2 + s) * v0 * T + (3 * s2 - 2 * s3) * p1 + (s3 - s2) * v1 * T;
+            };
+            const ease = (a, b, t) => {
+                if (t <= a) return 0;
+                if (t >= b) return 1;
+                const s = (t - a) / (b - a);
+                return s * s * (3 - 2 * s);
+            };
+            const timeGrid = (marks, step = 16) => {
+                const out = [];
+                for (let i = 1; i < marks.length; i += 1) {
+                    const a = marks[i - 1];
+                    const b = marks[i];
+                    if (!(b > a)) continue;
+                    const n = Math.max(1, Math.ceil((b - a) / step));
+                    for (let k = 1; k <= n; k += 1) out.push(k === n ? b : a + ((b - a) * k) / n);
+                }
+                return out;
+            };
+            const r3 = (v) => Math.round(v * 1000) / 1000;
+
+            /**
+             * 物理来处（标准 / 厚重共用，不用 opacity:0）：A 书下沿递入、B 玻璃纸卡套抽出、C 高处落影。
+             * 无显式来处（'default'）时只有厚重档会走到这里，默认取 B；标准档走原版演出，不经过这里。
+             */
+            const startOrigin = ({ appear, end, heavy }) => {
+                const kind = origin === 'default' ? 'b' : origin;
+                const sDx = (heavy ? 4.8 : 3.8) * u;
+                const sDy = (heavy ? 6.8 : 5.4) * u;
+                const sOp = heavy ? 0.82 : 0.78;
+                const holdPose = pose(cx, cy, 1.1, heavy ? -1.2 : -2.5);
+                const endShadowEase = heavy ? 'cubic-bezier(.6,0,.4,1)' : 'linear';
+
+                if (kind === 'b') {
+                    /*
+                     * 卡套：哑光玻璃纸（glassine）收藏卡套——暖灰半透、纸纤维絮影、两侧折边、顶口居中一个半月形拇指缺口，
+                     * 没有镜面光带，和书页上那层清透的护卡膜是两种材料。卡背朝上装在里面：
+                     * 卡套连卡从书下沿外被托进画面，托到半空卡套先停住、顺势被往下抽，卡沿同一条轴线一路减速升到端详位；
+                     * 空卡套沉回书下沿、在暗处淡出。整段只有一条轴线上的相对运动，没有横向乱飞。
+                     */
+                    const sleeve = el(doc, 'div', 'ac-intro-sleeve', { 'aria-hidden': 'true' });
+                    const sleeveShadow = el(doc, 'div', 'ac-intro-sleeve-shadow', { 'aria-hidden': 'true' });
+                    for (const node of [sleeve, sleeveShadow]) {
+                        node.style.cssText = `left:${x}px;top:${y}px;width:${at.width}px;height:${at.height}px;--u:${r3(u)}px`;
+                    }
+                    sleeve.append(el(doc, 'i', 'ac-intro-sleeve__notch'));
+                    // 影子落在书页上（在替身卡下面），卡套正面在替身卡上面
+                    book.insertBefore(sleeveShadow, stage);
+                    book.insertBefore(sleeve, stage.nextSibling);
+                    extras.push(sleeveShadow, sleeve);
+
+                    const hold = { s: 1.1, r: heavy ? -1.2 : -2.5 };
+                    const rStart = heavy ? -5.5 : -7;
+                    const rad = (hold.r * Math.PI) / 180;
+                    const up = [Math.sin(rad), -Math.cos(rad)];
+                    const Hs = at.height * hold.s;
+                    // 起点：卡套顶口刚好在书下沿外。沿轴线一共要走 D
+                    const D = (box.height / 2 + Hs * 0.62) / Math.cos(rad);
+                    const base = [cx - up[0] * D, cy - up[1] * D];
+                    const vIn = (1.9 * D) / appear;
+                    const cardP = (t) => hermite(0, vIn, D, 0, appear, Math.min(1, Math.max(0, t / appear)));
+                    const tP = appear * 0.3;
+                    const tPeak = tP + appear * 0.14;
+                    const tAway = appear + (heavy ? 420 : 240);
+                    const pP = cardP(tP);
+                    const vP = (cardP(tP + 0.5) - cardP(tP - 0.5)) / 1;
+                    const pPeak = pP + vP * (tPeak - tP) * 0.5;
+                    const drop = Hs * 1.7;
+                    const sleeveP = (t) => {
+                        if (t <= tP) return cardP(t);
+                        if (t <= tPeak) return hermite(pP, vP, pPeak, 0, tPeak - tP, (t - tP) / (tPeak - tP));
+                        const T = tAway - tPeak;
+                        return hermite(pPeak, 0, pPeak - drop, (-1.2 * drop) / T, T, Math.min(1, (t - tPeak) / T));
+                    };
+                    const rotOf = (t) => rStart + (hold.r - rStart) * ease(0, tP, t);
+                    const sleeveRot = (t) => rotOf(t) + (heavy ? -2.4 : -3) * ease(tPeak, tAway, t);
+                    const sleeveOp = (t) => 1 - ease(tPeak + (tAway - tPeak) * 0.4, tAway, t);
+                    const at01 = (ms) => ms / end;
+                    const sAt01 = (ms) => ms / tAway;
+                    const where = (p) => [base[0] + up[0] * p, base[1] + up[1] * p];
+
+                    const moverFrames = [0, ...timeGrid([0, tP, tPeak, appear])].map((t) => {
+                        const [px, py] = where(cardP(t));
+                        return { transform: pose(r3(px), r3(py), hold.s, r3(rotOf(t))), opacity: 1, offset: at01(t) };
+                    });
+                    moverFrames.at(-1).easing = 'ease-in-out';
+                    const sleeveFrames = [0, ...timeGrid([0, tP, tPeak, tAway], 20)].map((t) => {
+                        const [px, py] = where(sleeveP(t));
+                        return { transform: pose(r3(px), r3(py), hold.s, r3(sleeveRot(t))), opacity: r3(sleeveOp(t)), offset: sAt01(t) };
+                    });
+                    playLocal(sleeve, sleeveFrames, { duration: tAway });
+                    playLocal(sleeveShadow, sleeveFrames, { duration: tAway });
+
+                    return {
+                        sDx,
+                        sDy,
+                        sOp,
+                        moverFrames,
+                        // 卡在卡套里时影子交给卡套；抽出来以后才有自己的投影
+                        shadowFrames: [
+                            { opacity: 0.12, transform: `translate(${2 * u}px, ${3 * u}px) scale(1.02, 1.02)`, offset: 0 },
+                            { opacity: 0.18, transform: `translate(${2.6 * u}px, ${3.8 * u}px) scale(1.02, 1.02)`, offset: at01(tPeak), easing: 'ease-in-out' },
+                            { opacity: sOp, transform: `translate(${sDx}px, ${sDy}px) scale(1, 1)`, offset: at01(appear), easing: endShadowEase },
+                        ],
+                    };
+                }
+
+                if (kind === 'c') {
+                    const highScale = heavy ? 1.56 : 1.52;
+                    const dropY = box.height * 0.54 + at.height * 0.52 * highScale;
+                    return {
+                        sDx,
+                        sDy,
+                        sOp,
+                        moverFrames: [
+                            { transform: pose(cx - 12 * u, cy - dropY, highScale, heavy ? 4.5 : 6), opacity: 1, offset: 0, easing: 'cubic-bezier(.22,.68,.22,1)' },
+                            { transform: pose(cx - 4 * u, cy - dropY * 0.32, 1.32, heavy ? 1.8 : 2.5), opacity: 1, offset: (appear * 0.42) / end, easing: 'cubic-bezier(.22,.78,.28,1)' },
+                            { transform: holdPose, opacity: 1, offset: appear / end, easing: 'ease-in-out' },
+                        ],
+                        shadowFrames: [
+                            { opacity: 0.24, transform: `translate(${16 * u}px, ${dropY / highScale + 6 * u}px) scale(1.38, 1.38)`, offset: 0, easing: 'cubic-bezier(.22,.68,.22,1)' },
+                            { opacity: 0.52, transform: `translate(${9 * u}px, ${(dropY * 0.32) / 1.32 + 6 * u}px) scale(1.18, 1.18)`, offset: (appear * 0.42) / end, easing: 'cubic-bezier(.22,.78,.28,1)' },
+                            { opacity: sOp, transform: `translate(${sDx}px, ${sDy}px) scale(1, 1)`, offset: appear / end, easing: endShadowEase },
+                        ],
+                    };
+                }
+
+                // A：书下沿递入，先只露影子再见卡
+                const riseY = box.height * 0.54 + at.height * 0.52;
+                return {
+                    sDx,
+                    sDy,
+                    sOp,
+                    moverFrames: [
+                        { transform: pose(cx - 5 * u, cy + riseY, heavy ? 0.94 : 0.92, heavy ? -6.5 : -9), opacity: 1, offset: 0, easing: 'cubic-bezier(.18,.86,.28,1)' },
+                        { transform: pose(cx - 1.5 * u, cy + riseY * 0.22, 1.04, heavy ? -2.8 : -4.2), opacity: 1, offset: (appear * 0.48) / end, easing: 'cubic-bezier(.22,.82,.32,1)' },
+                        { transform: holdPose, opacity: 1, offset: appear / end, easing: 'ease-in-out' },
+                    ],
+                    shadowFrames: [
+                        { opacity: 0.42, transform: `translate(${3 * u}px, ${-(box.height * 0.24)}px) scale(1.06, 1.06)`, offset: 0, easing: 'cubic-bezier(.22,.75,.35,1)' },
+                        { opacity: 0.64, transform: `translate(${3.4 * u}px, ${-3 * u}px) scale(1.03, 1.03)`, offset: (appear * 0.42) / end, easing: 'ease-out' },
+                        { opacity: sOp, transform: `translate(${sDx}px, ${sDy}px) scale(1, 1)`, offset: appear / end, easing: endShadowEase },
+                    ],
+                };
+            };
+
+            /**
+             * 入膜：侧开袋口，接缝固定不动。
+             * 卡槽在右页时袋口是窗口靠书脊的那条竖边（左页反之）——侧开式收藏页，卡从书脊一侧平推进膜下。
+             * （顶开袋口要求卡先整张悬在窗口正上方：单卡页那是 74cqh，窗口上沿到屏幕顶只有十几 cqh，卡会大半出屏，所以用侧开。）
+             * · 替身在膜上：.ac-intro 在插入段挂一个静态半平面 clip-path，只留袋口外侧；
+             * · 真卡在膜下：开膜时卡盒本来就按窗口圆角 overflow:clip，这里只平移它的倾斜层 .ac-card__tilt，由窗口自己裁出袋口内侧；
+             * · 两边的位移出自同一个函数、同一组采样点，接缝一帧都不会漂；裁切都是静态的，不随时间插值。
+             * 轨迹：端详位 → 一边落向纸面一边对准袋口（需要时先回摆、留出助推距离）→ 带着速度过袋口 → 进袋先加速再收住 →
+             * 落底 0.4% 轻回弹（膜下微微一鼓，只放大不缩小，不会在窗口边露出衬底）。全程速度连续，袋口上方不停顿。
+             * 膜面推光是一道跟着卡前沿走的竖向亮脊（膜被卡边顶起来），只在窗口里、离袋口越近越淡，不在接缝处勾亮线。
+             * 返回 flyAt 之后的替身与投影关键帧（offset 以 end 为全长），由调用方接在前半程后面。
+             */
+            const scheduleInsert = ({ flyAt, insertAt, seatAt, reboundAt, end, hold, lift, wobble = 0 }) => {
+                const W = at.width;
+                // 书中心在卡槽左边 → 卡槽在右页，袋口在窗口左沿，卡向右推进；反之亦然
+                const dir = cx <= 0 ? 1 : -1;
+                const ready = -dir * W;
+                const T1 = Math.max(1, insertAt - flyAt);
+                const T2 = Math.max(1, seatAt - insertAt);
+                const vIn = (0.75 * W) / T2;
+                const runUp = 0.14 * W;
+                const behind = ready - dir * runUp;
+                const backswing = dir * (hold.x - behind) > 0;
+                const tAlign = insertAt - Math.min(T1 * 0.36, T2 * 0.55);
+                const yDone = insertAt - Math.min(90, T1 * 0.12);
+                const sDone = insertAt - Math.min(50, T1 * 0.06);
+                const rDone = insertAt - Math.min(110, T1 * 0.14);
+                const bounce = 0.004;
+
+                const X = (t) => {
+                    if (t <= flyAt) return hold.x;
+                    if (t < insertAt) {
+                        if (!backswing) return hermite(hold.x, 0, ready, dir * vIn, T1, (t - flyAt) / T1);
+                        if (t < tAlign) return hermite(hold.x, 0, behind, 0, tAlign - flyAt, (t - flyAt) / (tAlign - flyAt));
+                        return hermite(behind, 0, ready, dir * vIn, insertAt - tAlign, (t - tAlign) / (insertAt - tAlign));
+                    }
+                    if (t < seatAt) return hermite(ready, dir * vIn, 0, 0, T2, (t - insertAt) / T2);
+                    return 0;
+                };
+                const Y = (t) => hold.y * (1 - ease(flyAt, yDone, t));
+                const swell = (t) => (t < reboundAt ? bounce * ease(seatAt, reboundAt, t) : bounce * (1 - ease(reboundAt, end, t)));
+                const S = (t) => (t < seatAt ? 1 + (hold.s - 1) * (1 - ease(flyAt, sDone, t)) : 1 + swell(t));
+                const R = (t) => {
+                    if (t >= rDone) return 0;
+                    const p = Math.max(0, (t - flyAt) / (rDone - flyAt));
+                    return hold.r * (1 - ease(flyAt, rDone, t)) + wobble * dir * Math.sin(Math.PI * p) ** 2;
+                };
+
+                const grid = timeGrid([flyAt, ...(backswing ? [tAlign] : []), insertAt, seatAt, reboundAt, end]);
+                const Xs = new Map(grid.map((t) => [t, r3(X(t))]));
+                Xs.set(insertAt, r3(ready));
+
+                // 替身：飞到袋口外侧 → 过袋口 → 落底（之后被半平面裁满，不再可见）
+                const moverFrames = grid.map((t) => ({ transform: pose(Xs.get(t), r3(Y(t)), t >= seatAt ? 1 : r3(S(t)), r3(R(t))), opacity: 1, offset: t / end }));
+
+                // 替身投影：离纸面越高越远越淡。贴到纸面时收成卡身下面一道很淡的接触影（缩进卡边以内），
+                // 所以 insertAt 那一帧挂上半平面裁切时，袋口内侧没有可见的影子被一刀切掉；进袋过程中再淡掉
+                const contact = { dx: 0.3 * u, dy: 0.45 * u, op: 0.14, s: 0.96 };
+                const shadowFrames = grid.map((t) => {
+                    const h = t < insertAt ? (S(t) - 1) / Math.max(1e-6, hold.s - 1) : 0;
+                    const fade = 1 - ease(insertAt, insertAt + T2 * 0.8, t);
+                    const dx = contact.dx + (lift.dx - contact.dx) * h;
+                    const dy = contact.dy + (lift.dy - contact.dy) * h;
+                    const sc = contact.s + (1 - contact.s) * h;
+                    return {
+                        opacity: r3((contact.op + (lift.op - contact.op) * h) * fade),
+                        transform: `translate(${r3(dx)}px, ${r3(dy)}px) scale(${r3(sc)}, ${r3(sc)})`,
+                        offset: t / end,
+                    };
+                });
+
+                // 替身的半平面裁切：insertAt 那一帧起只留袋口外侧（之前卡前沿还没到袋口，挂早挂晚都裁不到东西）
+                const keep = dir > 0
+                    ? 'polygon(-1000% -1000%, 0% -1000%, 0% 1100%, -1000% 1100%)'
+                    : 'polygon(100% -1000%, 1100% -1000%, 1100% 1100%, 100% 1100%)';
+                playLocal(stage, [{ clipPath: keep }, { clipPath: keep }], { delay: insertAt, duration: Math.max(1, end - insertAt), fill: 'forwards' });
+
+                later(() => {
+                    if (disposed || cleaned) return;
+                    slot.setAttribute('data-inserting', '');
+                    film?.setAttribute('data-inserting', '');
+                }, insertAt, flyTimers);
+
+                // 膜下真卡：只平移倾斜层，卡盒按窗口静态裁切。插入前停在袋口外（整张在窗口外，裁满不可见），
+                // 显隐也写进同一个动画，和替身同一帧切换，不依赖计时器
+                const tilt = realCard?.querySelector('.ac-card__tilt');
+                if (tilt) {
+                    const showAt = Math.max(0, insertAt - 120);
+                    const tiltFrames = [
+                        { translate: `${r3(ready)}px 0px`, scale: '1', visibility: 'hidden', offset: 0 },
+                        { translate: `${r3(ready)}px 0px`, scale: '1', visibility: 'hidden', offset: showAt / end },
+                        { translate: `${r3(ready)}px 0px`, scale: '1', visibility: 'visible', offset: Math.min(insertAt, showAt + 1) / end },
+                        ...grid
+                            .filter((t) => t >= insertAt)
+                            .map((t) => ({ translate: `${Xs.get(t)}px 0px`, scale: `${r3(S(t))}`, visibility: 'visible', offset: t / end })),
+                    ];
+                    playLocal(tilt, tiltFrames, { duration: end });
+                }
+
+                // 斜切边接触影：落底瞬间收紧
+                const span = Math.max(1, end - insertAt);
+                const seatRatio = Math.min(0.9, Math.max(0.2, T2 / span));
+                const contactEl = el(doc, 'i', 'ac-intro-contact', { 'aria-hidden': 'true' });
+                slot.append(contactEl);
+                extras.push(contactEl);
+                playLocal(
+                    contactEl,
+                    [
+                        { opacity: 0, transform: 'scale(1.014)', offset: 0, easing: 'ease-in' },
+                        { opacity: 0.48, transform: 'scale(1.006)', offset: seatRatio * 0.72, easing: 'cubic-bezier(.2,.85,.3,1)' },
+                        { opacity: 1, transform: 'scale(1)', offset: seatRatio, easing: 'ease-out' },
+                        { opacity: 0, transform: 'scale(1)', offset: 1 },
+                    ],
+                    { delay: insertAt, duration: span, fill: 'none' },
+                );
+
+                if (film) {
+                    const pageBox = film.getBoundingClientRect();
+                    // 膜被卡顶起来，整条反光带顺着推进方向让一让，再回位
+                    const band = film.querySelector('.ac-film__band');
+                    if (band && pageBox.width > 0) {
+                        const pushX = dir * pageBox.width * 0.03;
+                        const pushY = pageBox.height * 0.006;
+                        playLocal(
+                            band,
+                            [
+                                { translate: '0px 0px', offset: 0, easing: 'cubic-bezier(.3,.6,.35,1)' },
+                                { translate: `${r3(pushX)}px ${r3(pushY)}px`, offset: seatRatio * 0.7, easing: 'cubic-bezier(.22,1,.36,1)' },
+                                { translate: `${r3(-pushX * 0.18)}px ${r3(-pushY * 0.18)}px`, offset: Math.min(0.92, seatRatio + (1 - seatRatio) * 0.5), easing: 'ease-in-out' },
+                                { translate: '0px 0px', offset: 1 },
+                            ],
+                            { delay: insertAt, duration: span, fill: 'none' },
+                        );
+                    }
+                    // 卡前沿顶起的一道竖向亮脊：跟着前沿走，离袋口越近越淡，落底后收掉
+                    if (pageBox.width > 0) {
+                        const pulse = el(doc, 'div', 'ac-intro-film-pulse', { 'aria-hidden': 'true' });
+                        pulse.style.cssText = `left:${at.left - pageBox.left}px;top:${at.top - pageBox.top}px;width:${at.width}px;height:${at.height}px`;
+                        const ridge = el(doc, 'i');
+                        pulse.append(ridge);
+                        film.append(pulse);
+                        extras.push(pulse);
+                        const ridgeW = W * 0.26;
+                        const lead = (t) => (dir > 0 ? Xs.get(t) + W : Xs.get(t));
+                        const depth = (t) => (dir > 0 ? Xs.get(t) + W : W - Xs.get(t));
+                        const glow = (t) => ease(0.18 * W, 0.36 * W, depth(t)) * (1 - 0.7 * ease(seatAt - T2 * 0.2, reboundAt, t)) * (1 - ease(reboundAt, end, t));
+                        const ridgeFrames = [
+                            { transform: `translateX(${r3(lead(insertAt) - ridgeW / 2)}px)`, opacity: 0, offset: 0 },
+                            { transform: `translateX(${r3(lead(insertAt) - ridgeW / 2)}px)`, opacity: 0, offset: insertAt / end },
+                            ...grid
+                                .filter((t) => t > insertAt)
+                                .map((t) => ({ transform: `translateX(${r3(lead(t) - ridgeW / 2)}px)`, opacity: r3(glow(t)), offset: t / end })),
+                        ];
+                        playLocal(ridge, ridgeFrames, { duration: end, fill: 'none' });
+                    }
+                }
+
+                return { moverFrames, shadowFrames, dir };
+            };
+
+            const playStandard = () => {
+                const { appear, flipAt, flip: flipMs, hold, fly: flyMs } = INTRO;
+                const revealAt = flipAt + flipMs * 0.5;
+                const flyAt = flipAt + flipMs + hold;
+                const end = flyAt + flyMs;
+                // 标准档（显式来处，只在预览里）：落向纸面 0.5、过袋口进膜 ≥280ms、落底回弹收尾
+                const insertAt = flyAt + flyMs * 0.5;
+                const seatAt = flyAt + flyMs * 0.88;
+                const reboundAt = seatAt + (end - seatAt) * 0.45;
+                const sparks = sparkBurst(u, revealAt - 60);
+                book.insertBefore(sparks, stage);
+                extras.push(sparks);
+
+                const at01 = (ms) => ms / end;
+                const entry = startOrigin({ appear, end, heavy: false });
+                const ins = scheduleInsert({
+                    flyAt,
+                    insertAt,
+                    seatAt,
+                    reboundAt,
+                    end,
+                    hold: { x: cx, y: cy, s: 1.12, r: 0 },
+                    lift: { dx: entry.sDx, dy: entry.sDy, op: entry.sOp },
+                    wobble: -0.6,
+                });
+
+                playLocal(veil, [{ opacity: 0 }, { opacity: 1, offset: at01(appear) }, { opacity: 1, offset: at01(flyAt) }, { opacity: 0, offset: at01(insertAt) }, { opacity: 0 }], {
+                    duration: end,
+                    easing: 'linear',
+                });
+                playLocal(
+                    burst,
+                    [
+                        { opacity: 0, transform: 'translate(-50%, -50%) rotate(0deg) scale(0.55)' },
+                        { opacity: 0.5, transform: 'translate(-50%, -50%) rotate(6deg) scale(0.85)', offset: at01(appear) },
+                        { opacity: 1, transform: 'translate(-50%, -50%) rotate(16deg) scale(1.08)', offset: at01(revealAt + 120) },
+                        { opacity: 0.75, transform: 'translate(-50%, -50%) rotate(24deg) scale(1)', offset: at01(flyAt) },
+                        { opacity: 0, transform: 'translate(-50%, -50%) rotate(30deg) scale(1.16)', offset: at01(insertAt) },
+                        { opacity: 0, transform: 'translate(-50%, -50%) rotate(32deg) scale(1.2)' },
+                    ],
+                    { duration: end, easing: 'linear' },
+                );
+                playLocal(
+                    shadow,
+                    [
+                        ...entry.shadowFrames,
+                        { opacity: entry.sOp, transform: `translate(${entry.sDx}px, ${entry.sDy}px) scale(1, 1)`, offset: at01(flipAt), easing: 'cubic-bezier(.6,0,.4,1)' },
+                        { opacity: entry.sOp, transform: `translate(${entry.sDx}px, ${entry.sDy}px) scale(0.1, 1)`, offset: at01(revealAt), easing: 'cubic-bezier(.6,0,.4,1)' },
+                        { opacity: entry.sOp, transform: `translate(${entry.sDx}px, ${entry.sDy}px) scale(1, 1)`, offset: at01(flipAt + flipMs) },
+                        { opacity: entry.sOp, transform: `translate(${entry.sDx}px, ${entry.sDy}px) scale(1, 1)`, offset: at01(flyAt) },
+                        ...ins.shadowFrames,
+                    ],
+                    { duration: end },
+                );
+                playLocal(
+                    flipper,
+                    [
+                        { transform: 'rotateY(180deg)' },
+                        { transform: 'rotateY(180deg)', offset: at01(flipAt), easing: 'cubic-bezier(.62,0,.3,1)' },
+                        { transform: 'rotateY(-8deg)', offset: at01(flipAt + flipMs * 0.82), easing: 'ease-out' },
+                        { transform: 'rotateY(0deg)', offset: at01(flipAt + flipMs) },
+                        { transform: 'rotateY(0deg)' },
+                    ],
+                    { duration: end },
+                );
+                playLocal(sheen.firstChild, [{ transform: 'translateX(-160%) skewX(-18deg)' }, { transform: 'translateX(330%) skewX(-18deg)' }], {
+                    duration: 760,
+                    delay: flipAt + flipMs * 0.7,
+                    easing: 'cubic-bezier(.3,.1,.3,1)',
+                });
+                return playLocal(
+                    mover,
+                    [
+                        ...entry.moverFrames,
+                        { transform: pose(cx, cy - 1.5 * u, 1.2, 0), opacity: 1, offset: at01(revealAt), easing: 'ease-in-out' },
+                        { transform: pose(cx, cy, 1.12, 0), opacity: 1, offset: at01(flipAt + flipMs) },
+                        { transform: pose(cx, cy, 1.12, 0), opacity: 1, offset: at01(flyAt) },
+                        ...ins.moverFrames,
+                    ],
+                    { duration: end },
+                );
+            };
+
+            /**
+             * 标准档原版演出（无显式来处时的正式默认）：与 HEAD 的 playStandard 同一套时间轴、淡入曲线和落点，
+             * 没有新来处、没有入膜插入，也不设 data-inserting。落点是卡槽正中：0.84 处缩到 0.975，收尾回 1。
+             */
+            const playStandardClassic = () => {
+                const { appear, flipAt, flip: flipMs, hold, fly: flyMs } = INTRO;
+                const revealAt = flipAt + flipMs * 0.5;
+                const flyAt = flipAt + flipMs + hold;
+                const end = flyAt + flyMs;
+                const sparks = sparkBurst(u, revealAt - 60);
+                book.insertBefore(sparks, stage);
+                extras.push(sparks);
+
+                const at01 = (ms) => ms / end;
+
+                playLocal(veil, [{ opacity: 0 }, { opacity: 1, offset: at01(appear) }, { opacity: 1, offset: at01(flyAt) }, { opacity: 0 }], {
+                    duration: end,
+                    easing: 'linear',
+                });
+                playLocal(
+                    burst,
+                    [
+                        { opacity: 0, transform: 'translate(-50%, -50%) rotate(0deg) scale(0.55)' },
+                        { opacity: 0.5, transform: 'translate(-50%, -50%) rotate(6deg) scale(0.85)', offset: at01(appear) },
+                        { opacity: 1, transform: 'translate(-50%, -50%) rotate(16deg) scale(1.08)', offset: at01(revealAt + 120) },
+                        { opacity: 0.75, transform: 'translate(-50%, -50%) rotate(24deg) scale(1)', offset: at01(flyAt) },
+                        { opacity: 0, transform: 'translate(-50%, -50%) rotate(32deg) scale(1.2)' },
+                    ],
+                    { duration: end, easing: 'linear' },
+                );
+                playLocal(
+                    shadow,
+                    [
+                        { opacity: 0, transform: `translateY(${7 * u}px) scaleX(1)` },
+                        { opacity: 0.8, transform: `translateY(${6 * u}px) scaleX(1)`, offset: at01(flipAt), easing: 'cubic-bezier(.6,0,.4,1)' },
+                        { opacity: 0.8, transform: `translateY(${6 * u}px) scaleX(0.1)`, offset: at01(revealAt), easing: 'cubic-bezier(.6,0,.4,1)' },
+                        { opacity: 0.8, transform: `translateY(${6 * u}px) scaleX(1)`, offset: at01(flipAt + flipMs) },
+                        { opacity: 0.8, transform: `translateY(${6 * u}px) scaleX(1)`, offset: at01(flyAt), easing: 'cubic-bezier(.55,0,.25,1)' },
+                        { opacity: 0.4, transform: `translateY(${1 * u}px) scaleX(0.97)` },
+                    ],
+                    { duration: end },
+                );
+                playLocal(
+                    flipper,
+                    [
+                        { transform: 'rotateY(180deg)' },
+                        { transform: 'rotateY(180deg)', offset: at01(flipAt), easing: 'cubic-bezier(.62,0,.3,1)' },
+                        { transform: 'rotateY(-8deg)', offset: at01(flipAt + flipMs * 0.82), easing: 'ease-out' },
+                        { transform: 'rotateY(0deg)', offset: at01(flipAt + flipMs) },
+                        { transform: 'rotateY(0deg)' },
+                    ],
+                    { duration: end },
+                );
+                playLocal(sheen.firstChild, [{ transform: 'translateX(-160%) skewX(-18deg)' }, { transform: 'translateX(330%) skewX(-18deg)' }], {
+                    duration: 760,
+                    delay: flipAt + flipMs * 0.7,
+                    easing: 'cubic-bezier(.3,.1,.3,1)',
+                });
+                return playLocal(
+                    mover,
+                    [
+                        { transform: pose(cx, cy + 12 * u, 0.66, -7), opacity: 0, easing: 'cubic-bezier(.2,.8,.2,1)' },
+                        { transform: pose(cx, cy, 1.1, -2.5), opacity: 1, offset: at01(appear), easing: 'ease-in-out' },
+                        { transform: pose(cx, cy - 1.5 * u, 1.2, 0), opacity: 1, offset: at01(revealAt), easing: 'ease-in-out' },
+                        { transform: pose(cx, cy, 1.12, 0), opacity: 1, offset: at01(flipAt + flipMs) },
+                        { transform: pose(cx, cy, 1.12, 0), opacity: 1, offset: at01(flyAt), easing: 'cubic-bezier(.55,0,.25,1)' },
+                        { transform: pose(0, 0, 0.975, 0), opacity: 1, offset: at01(flyAt + flyMs * 0.84), easing: 'ease-out' },
+                        { transform: pose(0, 0, 1, 0), opacity: 1 },
+                    ],
+                    { duration: end },
+                );
+            };
+
+            if (introSound?.()) {
+                introAudio ??= createIntroSound(win);
+                const landAt = { lightning: LIGHTNING.land, fire: FIRE.land, heavy: HEAVY_LAND_AT, standard: STANDARD_LAND_AT }[act];
+                introAudio.play(act, landAt);
+            }
+            const env = {
+                doc,
+                book,
+                play: playLocal,
+                pose,
+                stage,
                 mover,
-                [
-                    { transform: pose(cx, cy + 12 * u, 0.66, -7), opacity: 0, easing: 'cubic-bezier(.2,.8,.2,1)' },
-                    { transform: pose(cx, cy, 1.1, -2.5), opacity: 1, offset: at01(appear), easing: 'ease-in-out' },
-                    { transform: pose(cx, cy - 1.5 * u, 1.2, 0), opacity: 1, offset: at01(revealAt), easing: 'ease-in-out' },
-                    { transform: pose(cx, cy, 1.12, 0), opacity: 1, offset: at01(flipAt + flipMs) },
-                    { transform: pose(cx, cy, 1.12, 0), opacity: 1, offset: at01(flyAt), easing: 'cubic-bezier(.55,0,.25,1)' },
-                    { transform: pose(0, 0, 0.975, 0), opacity: 1, offset: at01(flyAt + flyMs * 0.84), easing: 'ease-out' },
-                    { transform: pose(0, 0, 1, 0), opacity: 1 },
-                ],
-                { duration: end },
-            );
-        };
+                shadow,
+                flipper,
+                sheen,
+                veil,
+                burst,
+                startOrigin,
+                scheduleInsert,
+                addExtra: (...nodes) => extras.push(...nodes),
+                size: { width: box.width, height: box.height },
+                target: { x: x + at.width / 2, y: y + at.height / 2 },
+                slot: { width: at.width, height: at.height },
+                cx,
+                cy,
+                u,
+            };
+            // 标准档：无显式来处走原版演出，显式 a/b/c 才走新来处 + 入膜插入
+            const classic = act === 'standard' && origin === 'default';
+            const acts = {
+                lightning: playLightningIntro,
+                fire: playFireIntro,
+                heavy: playHeavyIntro,
+                standard: classic ? playStandardClassic : playStandard,
+            };
+            const landed = acts[act](env);
 
-        if (introSound?.()) {
-            introAudio ??= createIntroSound(win);
-            const landAt = { lightning: LIGHTNING.land, fire: FIRE.land, heavy: HEAVY_LAND_AT, standard: STANDARD_LAND_AT }[act];
-            introAudio.play(act, landAt);
+            await landed;
+            if (disposed) return;
+
+            // 落槽：新来处的真卡已在膜下就位，原版演出则在这一刻现身；放行卡槽并撤去插入态，徽章上掠过一道光
+            reveal();
+            clearInserting();
+            if (classic) {
+                // 原版落槽：卡槽亮一圈金光（不进 extras，让它在 cleanup 之后自己放完）
+                const ring = el(doc, 'i', 'ac-intro-ring', { 'aria-hidden': 'true' });
+                ring.style.borderRadius = `${3 * u}px`;
+                ring.style.boxShadow = `0 0 0 ${0.35 * u}px rgba(255, 220, 120, 0.9), 0 0 ${4 * u}px ${1 * u}px rgba(255, 214, 89, 0.45)`;
+                slot.append(ring);
+                play(ring, [{ opacity: 0.95, transform: 'scale(1)' }, { opacity: 0, transform: 'scale(1.12)' }], {
+                    duration: 820,
+                    easing: 'cubic-bezier(.2,.8,.2,1)',
+                }).then(() => ring.remove());
+            }
+            realCard?.setAttribute('data-shine', '');
+            later(() => realCard?.removeAttribute('data-shine'), 1600);
+
+            await new Promise((resolve) => win.requestAnimationFrame(resolve));
+        } finally {
+            cleanup();
         }
-        const env = {
-            doc,
-            book,
-            play,
-            pose,
-            stage,
-            mover,
-            shadow,
-            flipper,
-            sheen,
-            veil,
-            burst,
-            addExtra: (...nodes) => extras.push(...nodes),
-            size: { width: box.width, height: box.height },
-            target: { x: x + at.width / 2, y: y + at.height / 2 },
-            slot: { width: at.width, height: at.height },
-            cx,
-            cy,
-            u,
-        };
-        const acts = { lightning: playLightningIntro, fire: playFireIntro, heavy: playHeavyIntro, standard: playStandard };
-        const landed = acts[act](env);
-
-        await landed;
-        if (disposed) return;
-
-        // 落槽：真卡现身、替身撤走（同一帧），卡槽亮一圈，徽章上掠过一道光
-        reveal();
-        // 快速通关的特效全在落槽之后，这里不再补光
-        if (tier !== 'fast') {
-            const heavy = tier === 'heavy';
-            const ring = el(doc, 'i', 'ac-intro-ring', { 'aria-hidden': 'true' });
-            ring.style.borderRadius = `${3 * u}px`;
-            ring.style.boxShadow =
-                `0 0 0 ${(heavy ? 0.5 : 0.35) * u}px rgba(255, 220, 120, 0.9), 0 0 ${(heavy ? 6 : 4) * u}px ${1 * u}px rgba(255, 214, 89, 0.45)`;
-            slot.append(ring);
-            play(ring, [{ opacity: 0.95, transform: 'scale(1)' }, { opacity: 0, transform: `scale(${heavy ? 1.08 : 1.12})` }], {
-                duration: heavy ? 1500 : 820,
-                easing: 'cubic-bezier(.2,.8,.2,1)',
-            }).then(() => ring.remove());
-        }
-        const real = slot.querySelector('.ac-card');
-        real?.setAttribute('data-shine', '');
-        later(() => real?.removeAttribute('data-shine'), 1600);
-
-        await new Promise((resolve) => win.requestAnimationFrame(resolve));
-        for (const node of [veil, burst, ...extras, stage]) node.remove();
     }
 
     /** 只换掉第 i 张卡的完整卡面（封面那一面不受徽章和杯数影响，不动它，免得图片重新加载闪一下） */
@@ -2595,7 +3130,7 @@ export function createBook(container, { cards, owner = {}, perPage: requestedPer
         const animated = reduceMotion?.matches ? [] : targets.slice(-limit);
         hidden = new Set(animated.map((i) => list[i].appid));
 
-        // 让第一张新卡所在的对开页停在右页（正面朝上）
+        // 展开第一张新卡所在的对开页（正面朝上）
         let currentSpread = spreadOfIndex(animated[0] ?? targets.at(-1) ?? 0);
         k = clampLeaf(currentSpread);
         rebuild();
@@ -2664,6 +3199,7 @@ export function createBook(container, { cards, owner = {}, perPage: requestedPer
 
     /** 入册和翻新共用：等翻页停下再开演，演出期间书页不接收指针，演完了再处理排在后面的重排 */
     function perform(run, recover) {
+        cancelInspection();
         return new Promise((resolve) => {
             const settle = (done) => {
                 if (finishIntro !== settle) return;
@@ -2734,6 +3270,7 @@ export function createBook(container, { cards, owner = {}, perPage: requestedPer
          * 返回是否摊开了；翻页途中、入册动画、封面编辑时不动。
          */
         showYearMonths() {
+            if (inspection) return false;
             if (busy || disposed || introducing || coverEditor || riffleStage) return false;
             const candidates = yearEntries.filter((entry) => entry.months != null);
             if (candidates.length === 0) return false;
@@ -2755,6 +3292,7 @@ export function createBook(container, { cards, owner = {}, perPage: requestedPer
          * 先往后找再往前找：扉页之后就是 No.001，年份页之后就是这一年的卡。返回是否动了。
          */
         showNearestCards() {
+            if (inspection) return false;
             if (busy || disposed || introducing || coverEditor || riffleStage || n === 0) return false;
             for (let d = 0; d <= leafTotal; d += 1) {
                 for (const spread of d === 0 ? [k] : [k + d, k - d]) {
@@ -2777,6 +3315,7 @@ export function createBook(container, { cards, owner = {}, perPage: requestedPer
         },
         /** 不做动画，直接摊开到第 index 张所在的那一页（那一页在右页） */
         goTo(index) {
+            cancelInspection();
             if (busy || disposed || introducing) return;
             resetTilt();
             const card = Math.max(0, Math.trunc(index) || 0);
@@ -2792,6 +3331,7 @@ export function createBook(container, { cards, owner = {}, perPage: requestedPer
             if (disposed) return false;
             const i = list.findIndex((c) => c.appid === appid);
             if (i < 0) return false;
+            if (inspection && book.querySelector('.ac-slot[data-inspecting]')?.dataset.index === String(i)) cancelInspection();
             const beforeYear = yearMode ? yearKeyOf(list[i]) : null;
             list[i] = card;
             const regrouped = yearMode && !deferYearRegroup && yearKeyOf(card) !== beforeYear;
@@ -2824,6 +3364,7 @@ export function createBook(container, { cards, owner = {}, perPage: requestedPer
          * keepAppid 指定的那张卡会被摊开在同一个位置；atStart 则直接回到第一页。
          */
         replaceCards(newCards, { keepAppid = null, atStart = false } = {}) {
+            cancelInspection();
             if (disposed) return;
             if (introducing) {
                 // 入册动画还在播：播完再重排，并且停在刚入册的那张上
@@ -2848,6 +3389,7 @@ export function createBook(container, { cards, owner = {}, perPage: requestedPer
             notifyPage();
         },
         destroy() {
+            cancelInspection();
             disposed = true;
             if (readOnly || coverOverrides) setCoverOverrides(null);
             cancelCoverHold();
@@ -2861,6 +3403,7 @@ export function createBook(container, { cards, owner = {}, perPage: requestedPer
             pages.removeEventListener('pointermove', onPointerMove);
             pages.removeEventListener('pointerleave', onPointerLeave);
             pages.removeEventListener('pointerdown', onPointerDown);
+            pages.removeEventListener('dragstart', onDragStart);
             pages.removeEventListener('contextmenu', onContextMenu);
             pages.removeEventListener('click', onClick);
             pages.removeEventListener('keydown', onKeyDown);

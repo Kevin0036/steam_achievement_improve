@@ -32,12 +32,20 @@ function el(doc, tag, className, attrs) {
     return node;
 }
 
+// Short-lived, document-local hints only. Never suppress a lone URL or a custom cover.
+const failedArt = new WeakMap();
+
 /**
  * 按候选地址链加载图片：前一个失败就换下一个，全部失败时打上 data-missing，
  * 由 CSS 显示占位底色（而不是一个破图标）。
  */
 export function artImage(doc, urls, className, alt = '') {
-    const list = (Array.isArray(urls) ? urls : [urls]).filter(Boolean);
+    const candidates = [...new Set((Array.isArray(urls) ? urls : [urls]).filter(Boolean))];
+    let failures = failedArt.get(doc);
+    if (!failures) failedArt.set(doc, failures = new Map());
+    const now = Date.now();
+    const list = candidates.filter(url => !(failures.get(url) > now));
+    if (!list.length) list.push(...candidates);
     const img = el(doc, 'img', className, { alt, draggable: 'false', decoding: 'async' });
     let i = 0;
     const next = () => {
@@ -49,7 +57,15 @@ export function artImage(doc, urls, className, alt = '') {
         img.src = list[i];
         i += 1;
     };
-    img.addEventListener('error', next);
+    img.addEventListener('error', () => {
+        const url = list[i - 1];
+        if (url && url.length < 2048 && !isCustomArtUrl(url)) {
+            if (failures.size >= 512) failures.delete(failures.keys().next().value);
+            failures.set(url, Date.now() + 30000);
+        }
+        next();
+    });
+    img.addEventListener('load', () => failures.delete(list[i - 1]), { once: true });
     next();
     return img;
 }

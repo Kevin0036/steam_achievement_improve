@@ -192,6 +192,7 @@ export function openBorrowRoom({ doc, trigger = null, onClosed = null, onError =
     const tabButtons = [...root.querySelectorAll('.rm-seg button')];
 
     let destroyed = false;
+    let badgeController = null;
     let closing = false;
     let busy = false;
     let sending = false;
@@ -533,19 +534,34 @@ export function openBorrowRoom({ doc, trigger = null, onClosed = null, onError =
 
     /** 年份页徽章图案要先取回来，访客的浏览器才看得到（最多等 2.2 秒） */
     async function warmBadgeArt(yearSelections) {
-        const missing = [];
+        const missing = new Set();
         for (const selection of Object.values(yearSelections ?? {})) {
             for (const picked of selection?.badges ?? []) {
                 const appid = Number(picked?.appid);
                 if (!picked || picked.level === 'cover' || !Number.isFinite(appid)) continue;
-                if (!peekBadgeUrl(appid, picked.level) && !missing.includes(appid)) missing.push(appid);
+                if (!peekBadgeUrl(appid, picked.level)) missing.add(appid);
             }
         }
-        if (!missing.length) return;
-        await Promise.race([
-            Promise.all(missing.map((appid) => loadBadge(appid).catch(() => null))),
-            sleep(2200),
-        ]);
+        if (!missing.size) return;
+        badgeController?.abort();
+        const controller = new AbortController();
+        badgeController = controller;
+        const { signal } = controller;
+        const timer = win.setTimeout(() => controller.abort(), 2200);
+        const ids = missing.values();
+        const worker = async () => {
+            while (!signal.aborted) {
+                const next = ids.next();
+                if (next.done) return;
+                await loadBadge(next.value, { signal }).catch(() => null);
+            }
+        };
+        try {
+            await Promise.all(Array.from({ length: Math.min(4, missing.size) }, worker));
+        } finally {
+            win.clearTimeout(timer);
+            if (badgeController === controller) badgeController = null;
+        }
     }
 
     async function buildCurrentSnapshot() {
@@ -554,6 +570,7 @@ export function openBorrowRoom({ doc, trigger = null, onClosed = null, onError =
         if (!owner?.accountId) throw new Error('没能确认当前 Steam 账号，请稍后再试。');
         const yearSelections = readYearSelections();
         await warmBadgeArt(yearSelections);
+        if (destroyed || closing) throw new Error('借阅室已关闭');
         const doc_ = buildSnapshot({
             cards,
             owner,
@@ -1290,6 +1307,7 @@ export function openBorrowRoom({ doc, trigger = null, onClosed = null, onError =
         if (destroyed) return;
         destroyed = true;
         closing = true;
+        badgeController?.abort();
         sound.destroy();
         unmountBook();
         doc.removeEventListener('keydown', onKeyDown, true);

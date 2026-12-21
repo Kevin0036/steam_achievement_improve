@@ -70,18 +70,29 @@ test('year regroup can be deferred until the final batched replacement', async (
     assert.deepEqual(result, { deferred: true, rebuilt: true });
 });
 
-test('hidden leaf sparkles pause and tilt promotion follows visible leaves', async () => {
+test('hidden leaf sparkles pause and tilt promotion follows card interaction', async () => {
     const result = await run(async () => {
         const hidden = document.querySelector('.ac-leaf:not([data-visible])');
         const visible = document.querySelector('.ac-leaf[data-visible]');
         const make = leaf => { const node = document.createElement('div'); node.className = 'ac-card'; node.innerHTML = '<div class="ac-card__tilt"><i class="ac-cf__spark"></i></div>'; leaf.append(node); return node; };
         const a = make(hidden), b = make(visible);
+        const promotion = () => getComputedStyle(b.firstChild).willChange;
+        const idle = promotion();
+        b.setAttribute('data-hover', '');
+        const hover = promotion();
+        b.removeAttribute('data-hover');
+        b.setAttribute('data-cover-press', '');
+        const press = promotion();
+        b.removeAttribute('data-cover-press');
         return { hiddenAnimation: getComputedStyle(a.querySelector('i')).animationPlayState,
-            hiddenTilt: getComputedStyle(a.firstChild).willChange, visibleTilt: getComputedStyle(b.firstChild).willChange };
+            hiddenTilt: getComputedStyle(a.firstChild).willChange, idle, hover, press, released: promotion() };
     }, 'no-preference');
     assert.equal(result.hiddenAnimation, 'paused');
     assert.equal(result.hiddenTilt, 'auto');
-    assert.equal(result.visibleTilt, 'transform');
+    assert.equal(result.idle, 'auto');
+    assert.equal(result.hover, 'transform');
+    assert.equal(result.press, 'transform');
+    assert.equal(result.released, 'auto');
 });
 
 test('normal motion preserves page turns, year spreads, four-card pages and introduction', async () => {

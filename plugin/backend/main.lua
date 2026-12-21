@@ -2,8 +2,8 @@
     成就收藏册 · 插件版后端
 
     两件事：
-      1. 把社区展柜的 JS/CSS 通过 Millennium 的 webkit 注入接口挂到
-         steamcommunity 页面；
+      1. 把展柜和年度回顾的 JS/CSS 通过 Millennium 的 webkit 注入接口挂到
+         steamcommunity 页面和商店年度回顾；
       2. 前端首次进入卡包时检查 GitHub 最新 release，需要时由这里下载资产并
          替换插件文件（重启 Steam 生效）。
 
@@ -24,7 +24,8 @@ local ok_http, http = pcall(require, "http")
 if not ok_http then http = nil end
 
 local LOG_PREFIX = "[AchievementCollection] "
-local SHOWCASE_PATTERN = "https://steamcommunity\\.com(/.*)?"
+-- 年度回顾复用展柜脚本和徽章资源，只在商店的 replay 路径加载。
+local SHOWCASE_PATTERN = "https://(steamcommunity\\.com(/.*)?|store\\.steampowered\\.com/replay(/.*)?)"
 local SHOWCASE_MARKER = "showcase_achievementscompletionist"
 -- themes 下的私有资产目录：不是主题（没有 skin.json），不会出现在主题列表里
 local ASSET_DIR = "__ac_showcase"
@@ -154,6 +155,7 @@ end
 
 --- 幂等注册：先撤旧钩子再挂新的，避免重复注入。
 --- 钩子 id 从 0 开始，0 是合法值（主题没有钩子时插件拿到的就是 0/1），不能当成失败。
+local logged_showcase_success = false
 local function register_showcase_hooks()
     release_showcase_hooks()
 
@@ -192,6 +194,8 @@ local function register_showcase_hooks()
     end
 
     if showcase.js_id ~= nil and showcase.css_id ~= nil then
+        if logged_showcase_success then return true end
+        logged_showcase_success = true
         log_info(string.format(
             "社区展柜已注入：steamcommunity.com（js #%d · css #%d · covers %s · library %s · %s）",
             showcase.js_id, showcase.css_id,
@@ -693,6 +697,7 @@ end
 -- ---------------------------------------------------------------------------
 
 local function on_load()
+    logged_showcase_success = false
     log_info("后端已加载 · 当前版本 " .. read_local_version())
     install_showcase()
     if install_persisted_covers() then

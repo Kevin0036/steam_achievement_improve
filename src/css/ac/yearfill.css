@@ -98,6 +98,10 @@
 .ac-yf__thumb {
     flex: 0 0 var(--tw);
     min-width: 0;
+    /* 缺图时 Chromium 会把 alt 排成多行，不能让它撑出月份格。 */
+    min-height: 0;
+    max-height: 100%;
+    overflow: hidden;
     aspect-ratio: 2 / 3;
     object-fit: cover;
     border-radius: 0.3cqh;

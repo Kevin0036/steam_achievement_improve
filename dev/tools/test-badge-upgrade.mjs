@@ -154,13 +154,19 @@ const runUpgrade = (page, slot = null) =>
             const ghost = document.querySelector('.ac-intro .ac-cf');
             if (ghost) {
                 const read = (kind) => Number(ghost.querySelector(`.ac-cf__stat--${kind} .ac-cf__num b`)?.textContent);
-                const box = ghost.getBoundingClientRect();
-                const title = ghost.querySelector('.ac-cf__title').getBoundingClientRect();
+                // 旋转后的外接矩形受标题宽度和透视影响。沿偏移父级累加卡面内的排版坐标。
+                let titleTop = 0;
+                let node = ghost.querySelector('.ac-cf__title');
+                while (node && node !== ghost) {
+                    titleTop += node.offsetTop;
+                    node = node.offsetParent;
+                }
+                if (node !== ghost || !ghost.offsetHeight) throw new Error('缺少替身卡的标题坐标');
                 const row = ghost.querySelector('.ac-cf__sets-text');
                 samples.push({
                     gold: read('gold'), silver: read('silver'), fill: ghost.querySelector('.ac-upgrade__fill') != null,
                     // 标题相对卡片的位置（按卡高归一）：全程不该变，「全集合」那一行出现时卡面不能跳
-                    titleAt: (title.top - box.top) / box.height,
+                    titleAt: titleTop / ghost.offsetHeight,
                     setsOpacity: row ? Number(getComputedStyle(row).opacity) : null,
                 });
             }

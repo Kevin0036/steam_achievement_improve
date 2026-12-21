@@ -1333,6 +1333,25 @@
     transition: border-color 140ms var(--ac-ease-out), background 140ms var(--ac-ease-out);
 }
 
+.ac-export__borderless {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 2px 12px 5px 32px;
+    font-size: 12px;
+    cursor: pointer;
+}
+
+.ac-export__borderless span {
+    font-size: 11px;
+    color: var(--ac-text-dim);
+}
+
+.ac-export__borderless:has(:disabled) {
+    opacity: .45;
+    cursor: default;
+}
+
 .ac-export__option:hover {
     border-color: rgba(102, 192, 244, 0.32);
 }

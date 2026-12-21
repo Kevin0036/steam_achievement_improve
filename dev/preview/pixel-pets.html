@@ -337,7 +337,7 @@
 <header class="topbar">
   <div class="title-block">
     <h1>
-      原创双像素桌宠 · 全部动画检视台
+      像素桌宠御三家 · 全部动画检视台
       <span class="badge-mit">MIT v2 · 27 组动作</span>
     </h1>
     <p>上方卡片为 27 组全部动画循环检视（支持放大逐像素查看与单帧步进）；下方为 1:1 真实 Steam 底栏沙盒，可直接拖拽、抛落、叠叠乐、5 段戳与右键投喂。</p>
@@ -347,7 +347,7 @@
       <button type="button" class="active" data-cat="all">全部 (27)</button>
       <button type="button" data-cat="daily">日常与道具 (14)</button>
       <button type="button" data-cat="rare">彩蛋演出 (3)</button>
-      <button type="button" data-cat="duet">双宠合演 (4)</button>
+      <button type="button" data-cat="duet">伙伴合演 (4)</button>
       <button type="button" data-cat="inter">互动与物理 (6)</button>
     </div>
     <div class="seg" id="scaleTabs" title="缩放像素检视倍率">
@@ -403,11 +403,11 @@ const ITEMS = [
   { key: 'micSing',     cat: 'rare',  title: '麦霸哼歌',       desc: '银色立麦从地面升起，跟随节拍左右摇摆并飘出像素音符' },
   { key: 'campfire',    cat: 'rare',  title: '淡定火堆',       desc: '背后三帧多焰舌篝火燃起、暖橙余烬飘升，淡定端杯喝热饮' },
 
-  // 双宠合演 (4)
-  { key: 'greet',       cat: 'duet',  title: '互相招手',       desc: '两只转向对望，小蟹挥钳、小猫蹦跳，头顶同冒爱心与音符' },
+  // 伙伴合演 (4)
+  { key: 'greet',       cat: 'duet',  title: '互相招手',       desc: '小蟹挥钳、小猫蹦跳、白龙扇翅，头顶同冒爱心与音符' },
   { key: 'nuzzle',      cat: 'duet',  title: '贴贴摸头',       desc: '小猫凑近小蟹互相蹭蹭理毛，中间升起双份粉红爱心' },
   { key: 'leapfrog',    cat: 'duet',  title: '跳马越顶',       desc: '一只蓄力起跳空翻越过伙伴头顶，被越过的伙伴冒红感叹号' },
-  { key: 'twinCheer',   cat: 'duet',  title: '双宠举杯庆典',   desc: '齐声举起鎏金奖杯并抛洒双倍彩屑（成就卡包新卡入册联动）' },
+  { key: 'twinCheer',   cat: 'duet',  title: '三宠举杯庆典',   desc: '齐声举起鎏金奖杯并抛洒彩屑（成就卡包新卡入册联动）' },
 
   // 互动与物理 (6)
   { key: 'poke',        cat: 'inter', title: '5 段连点戳一戳', desc: '循环演示 5 段情绪递进：开心跳 → 晃动 → 歪头? → 惊吓! → 气鼓鼓💢' },
@@ -421,7 +421,7 @@ const ITEMS = [
 const CAT_LABELS = {
   daily: ['日常', 'pill-daily'],
   rare:  ['彩蛋', 'pill-rare'],
-  duet:  ['双宠', 'pill-duet'],
+  duet:  ['合演', 'pill-duet'],
   inter: ['互动', 'pill-inter'],
 };
 
@@ -438,7 +438,7 @@ document.getElementById('sandboxReset').onclick = () => {
 };
 document.getElementById('sandboxCelebrate').onclick = () => {
   sandboxRig.notify('aura-complete');
-  sandboxStatus.textContent = '播放中：双宠举杯庆典';
+  sandboxStatus.textContent = '播放中：三宠举杯庆典';
 };
 
 // 27 张检视卡片

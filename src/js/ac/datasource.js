@@ -81,8 +81,9 @@ export function readProgress() {
 }
 
 export function getProgressEntry(appid) {
-    const { status, entries } = readProgress();
-    if (status !== 'ready') return null;
+    // Avoid cloning the entire collection for a single lookup (notably for removed games).
+    const raw = getAchievementCache()?.[DATA.progressField]?.[DATA.progressMap];
+    const entries = typeof raw?.get === 'function' ? raw : readProgress().entries;
     return entries.get(appid) ?? entries.get(String(appid)) ?? null;
 }
 
@@ -99,6 +100,29 @@ const SERVICE_TIMEOUT_MS = 8000;
 const SERVICE_TOTAL_BUDGET_MS = 20000;
 
 const serviceProgress = new Map();
+const syncedIds = new Set();
+let sessionScope;
+let serviceEpoch = 0;
+let bootstrapEpoch = 0;
+let requestEpoch = 0;
+
+// The shared JS context can outlive a Steam login. Check scope on reads too.
+function ensureSession() {
+    const scope = getAccountFingerprint();
+    if (scope !== sessionScope) {
+        sessionScope = scope;
+        resetServiceProgress();
+        resetProgressBootstrap();
+        resetInFlight();
+    }
+    return scope;
+}
+
+function serviceGuard() {
+    const scope = ensureSession();
+    const epoch = serviceEpoch;
+    return () => epoch === serviceEpoch && scope === getAccountFingerprint();
+}
 let serviceProgressSync = null;
 let serviceProgressDone = false;
 let serviceProgressUnavailable = false;
@@ -106,6 +130,7 @@ let serviceStats = { requested: 0, failed: 0, skipped: 0 };
 
 /** 合并后的进度视图：本地缺条 / 过期时由服务端条目补上。 */
 export function readEffectiveProgress() {
+    ensureSession();
     const local = readProgress();
     if (serviceProgress.size === 0) return local;
     const entries = new Map(local.entries);
@@ -122,10 +147,12 @@ export function readEffectiveProgress() {
 
 /** 服务端原始条目（未经本地合并），用于诊断冲突 */
 export function getServiceProgressEntry(appid) {
+    ensureSession();
     return serviceProgress.get(Number(appid)) ?? null;
 }
 
 export function getServiceProgressStats() {
+    ensureSession();
     return {
         count: serviceProgress.size,
         done: serviceProgressDone,
@@ -185,112 +212,78 @@ function rememberServiceProgressRow(row) {
 /** GetAchievementsProgress 每行里和成就集合有关的字段（本地 mapCache 里是同样的名字） */
 const SET_PROGRESS_FIELDS = ['groups_completed_base', 'groups_total_base', 'groups_completed_dlc', 'groups_total_dlc', 'base_game_total'];
 
-/**
- * 本次 Steam 会话里最多同步一次。接口不可用时立即返回，加载流程退回本地缓存。
- * @returns {Promise<{ok:boolean, attempted:number[], added:number[], count:number, failed?:number}>}
- */
+/** 每批成功后记录覆盖范围，超时、失败和未开始的批次留给下轮。 */
 export function ensureServiceProgress({ retainedAppids = [] } = {}) {
+    const current = serviceGuard();
     if (serviceProgressSync) return serviceProgressSync;
-    if (serviceProgressDone || serviceProgressUnavailable) {
-        return Promise.resolve({
-            ok: serviceProgress.size > 0,
-            attempted: [],
-            added: [],
-            count: serviceProgress.size,
-            skipped: true,
-        });
-    }
-
-    const appids = progressCandidateAppids(retainedAppids);
-    const localBefore = new Set(readProgress().entries.keys());
-    if (appids.length === 0) {
+    const appids = progressCandidateAppids(retainedAppids).filter(id => !syncedIds.has(id));
+    if (!appids.length) {
         serviceProgressDone = true;
-        return Promise.resolve({ ok: true, attempted: [], added: [], count: 0 });
+        return Promise.resolve({ ok: true, attempted: [], added: [], changed: [], pending: [], count: serviceProgress.size });
     }
-
-    let service = null;
-    let transport = null;
-    let steamid = null;
+    serviceProgressDone = false;
+    const local = readProgress().entries;
+    const stale = { ok: false, stale: true, added: [], count: 0 };
+    let service, transport, steamid;
     try {
         service = findProgressService();
         transport = getApp()?.cm?.GetServiceTransport?.();
         steamid = getApp()?.GetCurrentUser?.()?.strSteamID;
-    } catch {
-        /* 下面的可用性判断会退回本地缓存 */
-    }
-    if (!service || !transport || !steamid) {
-        serviceProgressUnavailable = true;
-        out.log('服务端成就进度接口不可用，继续使用本地缓存');
-        return Promise.resolve({ ok: false, attempted: [], added: [], count: 0, unavailable: true });
+    } catch { /* Steam 初始化期间可以暂时缺失 */ }
+    serviceProgressUnavailable = !service || !transport || !steamid;
+    if (serviceProgressUnavailable) {
+        return Promise.resolve({ ok: false, attempted: [], added: [], pending: appids, count: serviceProgress.size, unavailable: true });
     }
 
-    serviceProgressSync = (async () => {
-        let okChunks = 0;
-        let failedChunks = 0;
-        let skippedChunks = 0;
-        const startedAt = Date.now();
+    const task = (async () => {
+        const deadline = Date.now() + SERVICE_TOTAL_BUDGET_MS;
+        const added = [], changed = [], attempted = [];
+        let failed = 0, succeeded = 0;
         for (let i = 0; i < appids.length; i += SERVICE_BATCH_SIZE) {
-            if (Date.now() - startedAt > SERVICE_TOTAL_BUDGET_MS) {
-                skippedChunks = Math.ceil((appids.length - i) / SERVICE_BATCH_SIZE);
-                break;
-            }
-            if (okChunks === 0 && failedChunks >= 2) {
-                skippedChunks = Math.ceil((appids.length - i) / SERVICE_BATCH_SIZE);
-                break;
-            }
-            const chunk = appids.slice(i, i + SERVICE_BATCH_SIZE);
+            if (!current()) return stale;
+            const remaining = deadline - Date.now();
+            if (remaining <= 0 || (!succeeded && failed >= 2)) break;
+            const appidsBatch = appids.slice(i, i + SERVICE_BATCH_SIZE);
+            attempted.push(...appidsBatch);
             try {
                 const result = await withTimeout(
-                    service.GetAchievementsProgress(transport, {
-                        steamid,
-                        appids: chunk,
-                        include_unvetted_apps: true,
-                    }),
-                    SERVICE_TIMEOUT_MS,
-                    `GetAchievementsProgress(${chunk.length})`,
+                    service.GetAchievementsProgress(transport, { steamid, appids: appidsBatch, include_unvetted_apps: true }),
+                    Math.min(SERVICE_TIMEOUT_MS, remaining), 'GetAchievementsProgress',
                 );
-                if (result?.GetEResult?.() !== 1) {
-                    failedChunks += 1;
-                    continue;
+                if (!current()) return stale;
+                const rows = result?.GetEResult?.() === 1 && result.Body().toObject().achievement_progress;
+                if (!Array.isArray(rows)) { failed++; continue; }
+                const batch = new Set(appidsBatch);
+                for (const row of rows) {
+                    const id = Number(row?.appid);
+                    if (!batch.has(id)) continue;
+                    const previous = mergeProgress(local.get(id), serviceProgress.get(id));
+                    const entry = rememberServiceProgressRow(row);
+                    if (!entry || mergeProgress(local.get(id), entry) === previous) continue;
+                    changed.push(id);
+                    if (!local.has(id)) added.push(id);
                 }
-                const rows = result.Body().toObject().achievement_progress;
-                if (!Array.isArray(rows)) continue;
-                for (const row of rows) rememberServiceProgressRow(row);
-                okChunks += 1;
+                for (const id of appidsBatch) syncedIds.add(id);
+                succeeded++;
             } catch (err) {
-                failedChunks += 1;
-                if (failedChunks === 1 && okChunks === 0) {
-                    out.log(`服务端成就进度请求失败：${err?.message ?? err}`);
-                }
+                if (++failed === 1) out.log('服务端成就进度请求失败', err);
             }
         }
-
-        const added = [...serviceProgress.keys()].filter((appid) => !localBefore.has(appid));
-        serviceProgressDone = okChunks > 0;
-        serviceStats = { requested: appids.length, failed: failedChunks, skipped: skippedChunks };
-        out.log(
-            `服务端成就进度：${serviceProgress.size} 条（请求 ${appids.length} 款 · 成功 ${okChunks} 批 · 失败 ${failedChunks} 批`
-            + `${skippedChunks > 0 ? ` · 跳过 ${skippedChunks} 批` : ''}）`,
-        );
-        return { ok: okChunks > 0, attempted: appids, added, count: serviceProgress.size, failed: failedChunks, skipped: skippedChunks };
-    })()
-        .catch((err) => {
-            warn('读取服务端成就进度失败', err);
-            return { ok: false, attempted: [], added: [], count: serviceProgress.size };
-        })
-        .finally(() => {
-            serviceProgressSync = null;
-        });
-
-    return serviceProgressSync;
+        if (!current()) return stale;
+        const pending = appids.filter(id => !syncedIds.has(id));
+        const skipped = Math.ceil((appids.length - attempted.length) / SERVICE_BATCH_SIZE);
+        serviceProgressDone = !pending.length;
+        serviceStats = { requested: attempted.length, failed, skipped };
+        return { ok: serviceProgressDone, attempted, added, changed, pending, count: serviceProgress.size, failed, skipped };
+    })().finally(() => {
+        if (serviceProgressSync === task) serviceProgressSync = null;
+    });
+    serviceProgressSync = task;
+    return task;
 }
 
-/**
- * 单独查询一款游戏的服务端进度（收录库外游戏时用）。
- * 成功时并入 serviceProgress，后续 assemble / 诊断都能看到。
- * @returns {Promise<object|null>}
- */
 export async function requestServiceProgress(appid) {
+    const current = serviceGuard();
     const id = Number(appid);
     if (!Number.isFinite(id) || id <= 0) return null;
     if (serviceProgress.has(id)) return serviceProgress.get(id);
@@ -311,6 +304,7 @@ export async function requestServiceProgress(appid) {
         if (result?.GetEResult?.() !== 1) return null;
         const rows = result.Body().toObject().achievement_progress;
         const row = Array.isArray(rows) ? rows.find((item) => Number(item?.appid) === id) : null;
+        if (!current()) return null;
         const entry = rememberServiceProgressRow(row);
         return entry && entry.appid === id ? entry : null;
     } catch (err) {
@@ -324,6 +318,7 @@ export async function requestServiceProgress(appid) {
  * @returns {Promise<Map<number, object>>} 只包含拿得到进度的 appid
  */
 export async function requestServiceProgressBatch(appids) {
+    const current = serviceGuard();
     const ids = [...new Set((Array.isArray(appids) ? appids : [])
         .map(Number)
         .filter((id) => Number.isInteger(id) && id > 0))];
@@ -336,6 +331,7 @@ export async function requestServiceProgressBatch(appids) {
         if (service && transport && steamid) {
             const startedAt = Date.now();
             for (let i = 0; i < missing.length; i += SERVICE_BATCH_SIZE) {
+                if (!current()) return new Map();
                 if (Date.now() - startedAt > SERVICE_TOTAL_BUDGET_MS) break;
                 const chunk = missing.slice(i, i + SERVICE_BATCH_SIZE);
                 try {
@@ -348,6 +344,7 @@ export async function requestServiceProgressBatch(appids) {
                         SERVICE_TIMEOUT_MS,
                         `GetAchievementsProgress(${chunk.length})`,
                     );
+                    if (!current()) return new Map();
                     if (result?.GetEResult?.() !== 1) continue;
                     const rows = result.Body().toObject().achievement_progress;
                     if (Array.isArray(rows)) for (const row of rows) rememberServiceProgressRow(row);
@@ -358,12 +355,15 @@ export async function requestServiceProgressBatch(appids) {
         }
     }
 
+    if (!current()) return new Map();
     return new Map(
         ids.filter((id) => serviceProgress.has(id)).map((id) => [id, serviceProgress.get(id)]),
     );
 }
 
 export function resetServiceProgress() {
+    serviceEpoch++;
+    syncedIds.clear();
     serviceProgress.clear();
     serviceProgressSync = null;
     serviceProgressDone = false;
@@ -394,13 +394,20 @@ const progressRequested = new Set();
  *          attempted = 本次实际排队的 appid，added = 排队后出现在 mapCache 里的 appid，
  *          toppedUp = 本次 Steam 会话里所有补过缓存的 appid（条目可能晚到）
  */
-export function ensureProgressCache({ retainedAppids = [] } = {}) {
+export function ensureProgressCache({ retainedAppids = [], pending = null } = {}) {
+    const scope = ensureSession();
+    const epoch = bootstrapEpoch;
+    const current = () => epoch === bootstrapEpoch && scope === getAccountFingerprint();
+    const wantedIds = pending && new Set(pending);
     const before = readProgress();
     const retained = new Set([...retainedAppids].filter(Number.isFinite));
     const libraryAppids = [
         ...new Set([
             ...listLibraryApps().filter((app) => {
                 if (retained.has(app?.appid)) return true;
+                // 跳过明确的工具、DLC、原声等；保留未知类型、游戏和试玩版。
+                const type = app?.app_type;
+                if (Number.isInteger(type) && type > 0 && !(type & (1 | 8))) return false;
                 const minutes = app?.minutes_playtime_forever;
                 const lastPlayed = app?.rt_last_time_played;
                 // Only exclude confirmed unplayed apps. Missing Steam fields are not zero.
@@ -411,8 +418,8 @@ export function ensureProgressCache({ retainedAppids = [] } = {}) {
         ]),
     ];
     const missing = libraryAppids.filter(
-        (appid) => !before.entries.has(appid) && !progressRequested.has(appid),
-    );
+        (appid) => (!wantedIds || wantedIds.has(appid)) && !before.entries.has(appid) && !progressRequested.has(appid),
+    ).slice(0, SERVICE_BATCH_SIZE);
     const toppedUp = () => [...progressRequested];
 
     if (missing.length === 0) {
@@ -420,20 +427,20 @@ export function ensureProgressCache({ retainedAppids = [] } = {}) {
     }
     if (progressBootstrap) return progressBootstrap;
 
-    progressBootstrap = (async () => {
+    const task = (async () => {
         let manager = getAchievementCache();
         if (!manager) {
-            manager = await waitFor(() => getAchievementCache(), { timeout: 10000, interval: 150 });
+            manager = await waitFor(() => !current() || getAchievementCache(), { timeout: 10000, interval: 150 });
         }
-        if (!manager || typeof manager.GetAchievementProgress !== 'function') {
+        if (!current() || !manager || typeof manager.GetAchievementProgress !== 'function') {
             return { attempted: [], added: [], toppedUp: toppedUp(), ready: false };
         }
 
         // Init() 完成前 m_CMInterface 是空的，此时排队会在 100ms 后抛错。
         if (!manager.CMInterface) {
-            await waitFor(() => manager.CMInterface, { timeout: 10000, interval: 150 });
+            await waitFor(() => !current() || manager.CMInterface, { timeout: 10000, interval: 150 });
         }
-        if (!manager.CMInterface) return { attempted: [], added: [], toppedUp: toppedUp(), ready: false };
+        if (!current() || !manager.CMInterface) return { attempted: [], added: [], toppedUp: toppedUp(), ready: false };
 
         const attempted = [];
         for (const appid of missing) {
@@ -459,17 +466,19 @@ export function ensureProgressCache({ retainedAppids = [] } = {}) {
         const wanted = new Set(attempted);
         await waitFor(
             () => {
-                const now = readProgress();
-                if (now.status !== 'ready') return false;
-                for (const appid of wanted) if (!now.entries.has(appid)) return false;
+                if (!current()) return true;
+                const raw = manager?.[DATA.progressField]?.[DATA.progressMap];
+                const entries = typeof raw?.has === 'function' ? raw : readProgress().entries;
+                for (const appid of wanted) if (!entries.has(appid)) return false;
                 return true;
             },
             {
-                timeout: wasReady ? CACHE_TOPUP_TIMEOUT_MS : CACHE_BOOTSTRAP_TIMEOUT_MS,
+                timeout: wantedIds && wasReady ? 1500 : wasReady ? CACHE_TOPUP_TIMEOUT_MS : CACHE_BOOTSTRAP_TIMEOUT_MS,
                 interval: 250,
             },
         );
 
+        if (!current()) return { attempted, added: [], toppedUp: [], ready: false };
         const after = readProgress();
         const added = attempted.filter((appid) => after.entries.has(appid));
         out.log(
@@ -484,14 +493,16 @@ export function ensureProgressCache({ retainedAppids = [] } = {}) {
             return { attempted: [], added: [], toppedUp: toppedUp(), ready: false };
         })
         .finally(() => {
-            progressBootstrap = null;
+            if (progressBootstrap === task) progressBootstrap = null;
         });
 
-    return progressBootstrap;
+    progressBootstrap = task;
+    return task;
 }
 
 /** 手动刷新时允许再试一次 */
 export function resetProgressBootstrap() {
+    bootstrapEpoch++;
     progressBootstrap = null;
     progressRequested.clear();
 }
@@ -618,7 +629,7 @@ class SerialQueue {
     }
 }
 
-const queue = new SerialQueue();
+let queue = new SerialQueue();
 /** 一个生命周期内一个 appid 只调一次 */
 const inFlight = new Map();
 
@@ -936,6 +947,8 @@ export async function requestPlayedApps() {
  * @returns {Promise<{ok:true, data:object} | {ok:false, reason:string}>}
  */
 export function requestAchievements(appid) {
+    const scope = ensureSession();
+    const epoch = requestEpoch;
     const fetchAchievements = getSteamClientMethod(ACHIEVEMENTS_API);
     if (!fetchAchievements) {
         return Promise.resolve({ ok: false, reason: 'api-unavailable' });
@@ -947,12 +960,14 @@ export function requestAchievements(appid) {
 
     const task = queue.enqueue(async () => {
         try {
+            if (epoch !== requestEpoch || scope !== getAccountFingerprint()) return { ok: false, reason: 'cancelled' };
             const result = await withTimeout(
                 Promise.resolve(fetchAchievements(key)),
                 TIMEOUT_MS,
                 `GetMyAchievementsForApp(${key})`,
             );
 
+            if (epoch !== requestEpoch || scope !== getAccountFingerprint()) return { ok: false, reason: 'cancelled' };
             // EResult.OK === 1
             if (!result || result.result !== 1) {
                 return { ok: false, reason: `eresult-${result?.result ?? 'none'}` };
@@ -966,7 +981,7 @@ export function requestAchievements(appid) {
             out.log(`读取 ${key} 的成就失败：${err?.message ?? err}`);
             return { ok: false, reason: 'error' };
         } finally {
-            inFlight.delete(key);
+            if (inFlight.get(key) === task) inFlight.delete(key);
         }
     });
 
@@ -976,6 +991,13 @@ export function requestAchievements(appid) {
 
 /** 供路由离开时清空去重表（未完成的 Promise 由 generation 令牌负责丢弃结果） */
 export function resetInFlight() {
+    // Retain committed batches, invalidate any callbacks still awaiting Steam.
+    serviceEpoch++;
+    serviceProgressSync = null;
+    bootstrapEpoch++;
+    progressBootstrap = null;
+    requestEpoch++;
+    queue = new SerialQueue();
     inFlight.clear();
 }
 

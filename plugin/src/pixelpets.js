@@ -1,12 +1,12 @@
 /**
- * 成就收藏册 · 原创双像素桌宠引擎 v2（MIT License）
+ * 成就收藏册 · 底部栏像素桌宠（MIT License）
  *
  * 100% 原创像素美术、粒子画布、多阶段剧情动画与弹性物理引擎，零外部依赖，跨窗口安全：
- *   · 角色：珊瑚橙小蟹（crab）与薰衣草紫小猫（cat），PX = 3 整格渲染、柔和内高光与暗部层次；
+ *   · 角色：小橙蟹（crab）、小紫猫（cat）、小白龙（dragon），PX = 3 整格渲染；
  *   · 独立像素粒子层（fxCanvas）：飘升爱心、鎏金星芒、彩屑、像素泡泡、漂浮音符、暖火余烬与打盹 ZzZ；
  *   · 16+ 精致多阶段动画：蝴蝶停留、6 段种花开花、拉面/烤鱼进食、热饮袅袅、拆信阅读、激光点扑击、
  *     奖杯欢呼、手柄打游戏、吹像素泡泡、荧光棒应援（带光轨）、麦克风哼歌、暖火淡定、伸懒腰理毛；
- *   · 双宠互动剧情：互相招手、贴贴摸头、跳马越顶（Leapfrog）、双宠举杯庆典；
+ *   · 伙伴互动剧情：互相招手、贴贴摸头、跳马越顶（Leapfrog）、三宠举杯庆典；
  *   · 鼠标物理交互：左键 5 段递进戳一戳、长按抚摸、右键投喂、拖拽甩腿（另一只眼神实时追随）、
  *     抛落重力弹跳与弹性落地缓冲、以及轻轻叠叠乐。
  */
@@ -58,6 +58,11 @@ const SHARED_COLORS = {
 };
 
 const PALETTES = {
+    dragon: {
+        ...SHARED_COLORS,
+        '#': '#f2efff', q: '#ffffff', s: '#c2b6eb',
+        v: '#9785c8',
+    },
     crab: {
         ...SHARED_COLORS,
         '#': '#d97757',
@@ -466,6 +471,20 @@ const SYMS = {
 
 /* ── 姿态拼装 ───────────────────────────────────────────────────────────── */
 
+// 白龙与橙蟹共用方块身体、眼睛和四只脚。龙角跟着额头起伏，短翼和尾巴独立摆动。
+const DRAGON = {
+    horns: L(2, -3, ['q..........q', 'ss........ss', '.s........s.']),
+    tail: [
+        L(-2, 6, ['q....', '##..#', '.###s']),
+        L(-2, 7, ['q...#', '####s']),
+    ],
+    wings: [
+        ['..ss', '.ssv', 'sv.v'],
+        ['sss.', '.svs', '.v.v'],
+        ['ss..', '.ss.', '.svs', '.v.v'],
+    ].map((rows, i) => L(-1, 3 - i * 2, rows.map(row => row + '..........' + [...row].reverse().join('')))),
+};
+
 function buildLayers(actor, pose, tick, opts = {}) {
     const isCat = actor.kind === 'cat';
     const eyesSet = isCat ? EYES_CAT : EYES_CRAB;
@@ -852,6 +871,17 @@ function buildLayers(actor, pose, tick, opts = {}) {
         }
     }
 
+    if (actor.kind === 'dragon') {
+        const flap = ['dangle', 'wave', 'trophy', 'spinHop', 'stretch', 'happy', 'pet', 'jiggle'].includes(pose);
+        const frame = pose === 'sleep' ? 0 : [0, 1, 2, 1][Math.floor(tick / (flap ? 2 : 10)) % 4];
+        const offset = body === BODY.crabLeanL ? -1 : body === BODY.crabLeanR ? 1 : 0;
+        const horns = DRAGON.horns;
+        ears = L(horns.ox + offset, body.oy + horns.oy, horns.rows);
+        tail = DRAGON.tail[pose === 'sleep' ? 1 : Math.floor(tick / 6) % 2];
+        clawL = DRAGON.wings[frame];
+        clawR = null;
+    }
+
     const symLayer = opts.sym && SYMS[opts.sym] ? SYMS[opts.sym] : extraSym;
 
     return {
@@ -1008,14 +1038,15 @@ export function mountDualMascotStage(hostEl, options = {}) {
     });
 
     const actors = {
-        crab: makeActor('crab', 'crab', '小橙桌宠', 0),
+        crab: makeActor('crab', 'crab', '小橙蟹桌宠', 0),
         cat: makeActor('cat', 'cat', '小紫猫桌宠', 14),
+        dragon: makeActor('dragon', 'dragon', '小白龙桌宠', 7),
     };
-    const both = [actors.crab, actors.cat];
+    const troupe = Object.values(actors);
 
     while (hostEl.firstChild) hostEl.removeChild(hostEl.firstChild);
 
-    for (const a of both) {
+    for (const a of troupe) {
         const btn = doc.createElement('div');
         btn.className = 'ag-v2-mascot-actor';
         btn.setAttribute('data-mascot-id', a.id);
@@ -1166,40 +1197,39 @@ export function mountDualMascotStage(hostEl, options = {}) {
         }
     };
 
-    const otherOf = (a) => (a.id === 'cat' ? actors.crab : actors.cat);
+    const otherOf = (actor, test = () => true) => {
+        let closest = null;
+        for (const candidate of troupe) {
+            if (candidate === actor || !test(candidate)) continue;
+            if (!closest || Math.abs(actor.x - candidate.x) < Math.abs(actor.x - closest.x)) closest = candidate;
+        }
+        return closest;
+    };
+    const riderOf = holder => troupe.find(a => a.stackedOn === holder.id);
     const actorCenterX = (a) => a.x + CANVAS_W / 2;
     const actorHeadY = (a) => a.y - 46;
 
     const getRestPositions = () => {
         const w = readStageWidth();
-        if (alignMode === 'center') {
-            const gap = Math.min(82, Math.max(60, Math.round(w * 0.36)));
-            const mid = Math.round((w - CANVAS_W) / 2);
-            const crabX = clampX(mid - Math.round(gap / 2), w);
-            const catX = clampX(mid + Math.round(gap / 2), w);
-            return { crab: crabX, cat: catX };
-        }
-        const rightEdge = popoverRightWidth > 0 ? Math.max(185, w - popoverRightWidth - 18) : w - 12;
-        const catX = clampX(rightEdge - 82, w);
-        const crabX = clampX(catX - 66, w);
-        return { crab: crabX, cat: catX };
+        const gap = Math.min(alignMode === 'center' ? 82 : 76, Math.floor((maxActorX(w) - 4) / 2));
+        const right = alignMode === 'center' ? Math.round((w - CANVAS_W) / 2) + gap : maxActorX(w) - 6;
+        return { crab: clampX(right - gap * 2), cat: clampX(right - gap), dragon: clampX(right) };
     };
 
+    // 按位置从左至右推开，再从右边界回推，防止拖放或缩窄窗口后两只挤在墙角。
     const separateGround = () => {
-        const [a, b] = both;
-        if (a.dragging || b.dragging || a.stackedOn || b.stackedOn || a.y < -3 || b.y < -3) return;
-        const minDist = 54;
-        const dx = b.x - a.x;
-        if (Math.abs(dx) >= minDist) return;
-        const push = Math.ceil((minDist - Math.abs(dx)) / 2);
-        const dir = dx >= 0 ? 1 : -1;
-        a.x = clampX(a.x - dir * push);
-        b.x = clampX(b.x + dir * push);
+        const ground = troupe.filter(a => !a.dragging && !a.stackedOn && !a.ballistic && a.y >= -3).sort((a, b) => a.x - b.x);
+        if (ground.length < 2) return;
+        const max = maxActorX();
+        const gap = Math.min(66, Math.floor((max - 4) / (ground.length - 1)));
+        for (let i = 1; i < ground.length; i++) ground[i].x = Math.max(ground[i].x, ground[i - 1].x + gap);
+        ground.at(-1).x = Math.min(max, ground.at(-1).x);
+        for (let i = ground.length - 2; i >= 0; i--) ground[i].x = Math.min(ground[i].x, ground[i + 1].x - gap);
     };
 
     const resetHome = (soft = false) => {
         const pos = getRestPositions();
-        for (const a of both) {
+        for (const a of troupe) {
             if (a.dragging || a.stackedOn) continue;
             const target = pos[a.id];
             if (soft && !reducedMotion && Math.abs(a.x - target) > 8 && a.y === 0) {
@@ -1212,7 +1242,7 @@ export function mountDualMascotStage(hostEl, options = {}) {
     };
 
     const syncStacked = () => {
-        for (const a of both) {
+        for (const a of troupe) {
             if (!a.stackedOn) continue;
             const holder = actors[a.stackedOn];
             if (!holder || holder === a) {
@@ -1226,11 +1256,12 @@ export function mountDualMascotStage(hostEl, options = {}) {
     };
 
     const dismountIfStackedOn = (holder) => {
-        const rider = otherOf(holder);
-        if (rider.stackedOn !== holder.id) return;
+        const rider = riderOf(holder);
+        if (!rider) return;
         rider.stackedOn = null;
         const side = rider.x > readStageWidth() * 0.5 ? -1 : 1;
         startBallistic(rider, side * 3.4, -5.2);
+        ensurePhysicsLoop();
     };
 
     /** 多拍弹性姿态序列：[[pose, ticks], ...] */
@@ -1292,7 +1323,7 @@ export function mountDualMascotStage(hostEl, options = {}) {
         const seqPose = readSeqPose(actor);
         if (seqPose) return seqPose;
         if (actor.clipPose && now < actor.clipUntil) return actor.clipPose;
-        if (otherOf(actor).stackedOn === actor.id) return 'holder';
+        if (riderOf(actor)) return 'holder';
         if (dozing) return 'sleep';
         return 'idle';
     };
@@ -1306,7 +1337,7 @@ export function mountDualMascotStage(hostEl, options = {}) {
         fxDirty = false;
         fxCanvas.width = 0;
         fxCanvas.height = 0;
-        for (const a of both) {
+        for (const a of troupe) {
             if (a.canvas) {
                 a.canvas.width = 0;
                 a.canvas.height = 0;
@@ -1331,9 +1362,9 @@ export function mountDualMascotStage(hostEl, options = {}) {
         const rot = actor.dragging || actor.ballistic ? actor.rot : actor.clipPose && now < actor.clipUntil ? actor.clipRot : 0;
 
         // 另一只被拎在空中时，地上的伙伴眼神实时追随它
-        const other = otherOf(actor);
+        const other = otherOf(actor, a => a.dragging || a.ballistic);
         let lookTarget = null;
-        if (pose === 'idle' && (other.dragging || other.ballistic)) {
+        if (pose === 'idle' && other) {
             const dx = other.x - actor.x;
             const high = other.y < -28;
             lookTarget = high ? (dx < -16 ? 'upL' : dx > 16 ? 'upR' : 'up') : dx < 0 ? 'left' : 'right';
@@ -1382,7 +1413,7 @@ export function mountDualMascotStage(hostEl, options = {}) {
             return;
         }
         syncStacked();
-        for (const a of both) renderActor(a, now);
+        for (const a of troupe) renderActor(a, now);
         renderParticles();
     };
 
@@ -1403,7 +1434,7 @@ export function mountDualMascotStage(hostEl, options = {}) {
         let anyMoving = false;
         const maxX = maxActorX();
 
-        for (const a of both) {
+        for (const a of troupe) {
             if (!a.ballistic) continue;
             anyMoving = true;
             const prevVy = a.vy;
@@ -1455,16 +1486,16 @@ export function mountDualMascotStage(hostEl, options = {}) {
         }
     };
 
-    /* ── 自主日常剧场与双宠互动剧情 ─────────────────────────────────────── */
+    /* ── 自主日常剧场与伙伴互动剧情 ─────────────────────────────────────── */
 
     const DAILY_CRAB = ['walk', 'snack', 'coffee', 'letter', 'butterfly', 'flower', 'trophy', 'gaming', 'bubbles', 'stretch', 'spinHop', 'wave'];
+    const DAILY_DRAGON = ['walk', 'wave', 'donut', 'stretch', 'butterfly', 'trophy', 'spinHop', 'bubbles', 'coffee', 'gaming'];
     const DAILY_CAT = ['walk', 'groom', 'snack', 'laser', 'coffee', 'butterfly', 'flower', 'letter', 'bubbles', 'gaming', 'stretch', 'spinHop'];
     const RARE_CLIPS = ['cheerSticks', 'micSing', 'campfire'];
 
-    const isStageBusy = () => both.some((a) => a.dragging || a.ballistic || a.stackedOn);
+    const isStageBusy = () => troupe.some((a) => a.dragging || a.ballistic || a.stackedOn);
 
-    const runLeapfrog = (jumper) => {
-        const other = otherOf(jumper);
+    const runLeapfrog = (jumper, other = otherOf(jumper)) => {
         const dir = other.x >= jumper.x ? 1 : -1;
         playSeq(jumper, [['squash', 2]]);
         later(190, () => {
@@ -1487,6 +1518,7 @@ export function mountDualMascotStage(hostEl, options = {}) {
         if (pick === 'greet') {
             startClip(actors.crab, 'wave', 2100, { face: crabLeft ? 'right' : 'left' });
             startClip(actors.cat, 'happy', 2100, { face: crabLeft ? 'left' : 'right' });
+            startClip(actors.dragon, 'wave', 2100, { face: actors.dragon.x > actors.cat.x ? 'left' : 'right', sym: 'spark' });
             spawnParticle('heart', actorCenterX(actors.crab) - 6, actorHeadY(actors.crab), { sway: 4, vy: -1.0, maxLife: 18 });
             spawnParticle('note', actorCenterX(actors.cat) - 4, actorHeadY(actors.cat), { sway: 3, vy: -1.1, maxLife: 18 });
         } else if (pick === 'nuzzle') {
@@ -1504,7 +1536,7 @@ export function mountDualMascotStage(hostEl, options = {}) {
                 renderAll();
             });
         } else if (pick === 'leapfrog') {
-            const jumper = Math.random() < 0.5 ? actors.cat : actors.crab;
+            const jumper = troupe[Math.floor(Math.random() * troupe.length)];
             const other = otherOf(jumper);
             const dist = Math.abs(other.x - jumper.x);
             if (dist > 82) {
@@ -1516,13 +1548,12 @@ export function mountDualMascotStage(hostEl, options = {}) {
                 runLeapfrog(jumper);
             }
         } else {
-            startClip(actors.crab, 'trophy', 2400);
-            startClip(actors.cat, 'trophy', 2400);
-            startBallistic(actors.crab, 0, -4.4);
-            startBallistic(actors.cat, 0, -4.8);
+            for (const [i, pet] of troupe.entries()) {
+                startClip(pet, 'trophy', 2400);
+                startBallistic(pet, 0, -4.4 - i * .4);
+                burstConfetti(actorCenterX(pet), actorHeadY(pet), 9);
+            }
             ensurePhysicsLoop();
-            burstConfetti(actorCenterX(actors.crab), -44, 9);
-            burstConfetti(actorCenterX(actors.cat), -44, 9);
         }
         renderAll(now);
     };
@@ -1536,19 +1567,17 @@ export function mountDualMascotStage(hostEl, options = {}) {
             if (!autoTheater || disposed || dozing || parked || (!alwaysAnimate && blurred) || isHidden() || isDetached() || reducedMotion) return;
             const now = performance.now();
             if (!isStageBusy() && now >= duetUntil) {
-                const cFree = !actors.crab.clipPose || now >= actors.crab.clipUntil;
-                const kFree = !actors.cat.clipPose || now >= actors.cat.clipUntil;
-                if (cFree && kFree && Math.random() < 0.3) {
+                if (troupe.every(a => !a.clipPose || now >= a.clipUntil) && Math.random() < 0.3) {
                     runDuet();
                 } else {
-                    const target = theaterCursor % 2 === 0 ? actors.cat : actors.crab;
+                    const target = troupe[theaterCursor % troupe.length];
                     theaterCursor += 1;
                     if (!target.clipPose || now >= target.clipUntil) {
                         if (Math.random() < 0.1) {
                             const clip = RARE_CLIPS[Math.floor(Math.random() * RARE_CLIPS.length)];
                             startClip(target, clip, 3600);
                         } else {
-                            const pool = target.id === 'cat' ? DAILY_CAT : DAILY_CRAB;
+                            const pool = target.id === 'dragon' ? DAILY_DRAGON : target.id === 'cat' ? DAILY_CAT : DAILY_CRAB;
                             const night = isLateNight();
                             const clip = night && Math.random() < 0.3
                                 ? Math.random() < 0.5 ? 'coffee' : 'stretch'
@@ -1585,6 +1614,7 @@ export function mountDualMascotStage(hostEl, options = {}) {
         lastActivityAt = performance.now();
         startClip(actors.cat, 'stretch', 950);
         startClip(actors.crab, 'wave', 850);
+        startClip(actors.dragon, 'stretch', 1000);
         syncTimer();
         scheduleTheater(3000);
         renderAll();
@@ -1596,7 +1626,7 @@ export function mountDualMascotStage(hostEl, options = {}) {
     };
 
     const onHeartbeat = () => {
-        if (disposed || shouldSleepVram() || ((!alwaysAnimate && blurred) && !both.some((a) => a.ballistic))) {
+        if (disposed || shouldSleepVram() || ((!alwaysAnimate && blurred) && !troupe.some((a) => a.ballistic))) {
             if (shouldSleepVram()) reclaimVram();
             syncTimer();
             return;
@@ -1609,22 +1639,21 @@ export function mountDualMascotStage(hostEl, options = {}) {
         // 巡逻走路 + 偶遇自动跳马越顶
         if (!reducedMotion && !dozing) {
             const maxX = maxActorX();
-            for (const a of both) {
+            for (const a of troupe) {
                 if (a.dragging || a.ballistic || a.stackedOn) continue;
                 if (a.clipPose === 'walk' && now < a.clipUntil) {
                     const nextX = a.x + a.patrolDir * 2.5;
-                    const other = otherOf(a);
-                    const hitOther =
+                    const other = otherOf(a, candidate => (candidate.x - a.x) * a.patrolDir > 0);
+                    const hitOther = other &&
                         !other.dragging &&
                         !other.ballistic &&
                         !other.stackedOn &&
-                        Math.abs(nextX - other.x) < 52 &&
-                        (other.x - a.x) * a.patrolDir > 0;
+                        Math.abs(nextX - other.x) < 66;
                     if (hitOther && autoTheater && Math.random() < 0.35 && now >= duetUntil) {
                         duetUntil = now + 1800;
                         a.clipUntil = 0;
-                        runLeapfrog(a);
-                    } else if (nextX <= 8 || nextX >= maxX - 4 || (hitOther && !autoTheater)) {
+                        runLeapfrog(a, other);
+                    } else if (nextX <= 8 || nextX >= maxX - 4 || hitOther) {
                         a.patrolDir = -a.patrolDir;
                         a.faceDir = a.patrolDir > 0 ? 'right' : 'left';
                         a.mirror = a.patrolDir < 0;
@@ -1637,7 +1666,7 @@ export function mountDualMascotStage(hostEl, options = {}) {
         }
 
         // 按当前姿态周期性发射氛围像素粒子（泡泡、音符、爱心、星芒、余烬、ZzZ）
-        for (const a of both) {
+        for (const a of troupe) {
             const pose = resolvePose(a, now);
             const cx = actorCenterX(a);
             const lt = tickIdx - a.clipStartTick;
@@ -1671,7 +1700,7 @@ export function mountDualMascotStage(hostEl, options = {}) {
         }
 
         // 独立待机微动作
-        for (const a of both) {
+        for (const a of troupe) {
             if (tickIdx >= a.nextBlink) {
                 a.blinkTick = tickIdx;
                 a.blinkDouble = Math.random() < 0.25;
@@ -1713,8 +1742,8 @@ export function mountDualMascotStage(hostEl, options = {}) {
             userPaused ||
             isHidden() ||
             isDetached() ||
-            (!alwaysAnimate && blurred && !both.some((a) => a.ballistic)) ||
-            (reducedMotion && !both.some((a) => a.ballistic));
+            (!alwaysAnimate && blurred && !troupe.some((a) => a.ballistic)) ||
+            (reducedMotion && !troupe.some((a) => a.ballistic));
         const target = paused ? 0 : dozing ? DOZE_TICK_MS : TICK_MS;
         if (target === currentInterval) return;
         if (tickTimer !== null) {
@@ -1893,7 +1922,7 @@ export function mountDualMascotStage(hostEl, options = {}) {
                     gentle &&
                     !other.dragging &&
                     !other.ballistic &&
-                    !other.stackedOn &&
+                    !other.stackedOn && !riderOf(other) &&
                     Math.abs(actor.x - other.x) <= 32 &&
                     actor.y <= -10 &&
                     actor.y >= -68
@@ -1959,7 +1988,7 @@ export function mountDualMascotStage(hostEl, options = {}) {
         });
     };
 
-    for (const a of both) bindPointer(a);
+    for (const a of troupe) bindPointer(a);
 
     /* ── 窗口事件监听 ───────────────────────────────────────────────────── */
 
@@ -1996,7 +2025,7 @@ export function mountDualMascotStage(hostEl, options = {}) {
             if (particles.length > 0) fxDirty = true;
         }
         const w = refreshStageWidth();
-        for (const a of both) a.x = clampX(a.x, w);
+        for (const a of troupe) a.x = clampX(a.x, w);
         separateGround();
         renderAll();
     };
@@ -2009,7 +2038,7 @@ export function mountDualMascotStage(hostEl, options = {}) {
                 const prev = cachedStageW;
                 const w = refreshStageWidth();
                 if (w !== prev) {
-                    for (const a of both) a.x = clampX(a.x, w);
+                    for (const a of troupe) a.x = clampX(a.x, w);
                     separateGround();
                     renderAll();
                 }
@@ -2078,7 +2107,7 @@ export function mountDualMascotStage(hostEl, options = {}) {
             const kind = rawKind === 'thisIsFine' ? 'campfire' : rawKind;
             const loop = Boolean(opts.loop);
             const dur = loop ? 3600000 : 3600;
-            for (const a of both) {
+            for (const a of troupe) {
                 a.stackedOn = null;
                 a.ballistic = false;
                 a.y = 0;
@@ -2090,7 +2119,7 @@ export function mountDualMascotStage(hostEl, options = {}) {
             }
             if (kind === 'idle') {
                 dozing = false;
-                for (const a of both) { a.clipPose = null; a.clipUntil = 0; }
+                for (const a of troupe) { a.clipPose = null; a.clipUntil = 0; }
                 resetHome(false);
             } else if (kind === 'greet' || kind === 'nuzzle' || kind === 'leapfrog' || kind === 'twinCheer' || kind === 'duet') {
                 dozing = false;
@@ -2098,6 +2127,7 @@ export function mountDualMascotStage(hostEl, options = {}) {
                 if (loop && kind === 'greet') {
                     startClip(actors.crab, 'wave', dur, { face: 'right' });
                     startClip(actors.cat, 'happy', dur, { face: 'left' });
+                    startClip(actors.dragon, 'wave', dur, { face: 'left', sym: 'spark' });
                     spawnParticle('heart', actorCenterX(actors.crab) - 6, -48, { sway: 4, vy: -1.0, maxLife: 18 });
                     spawnParticle('note', actorCenterX(actors.cat) - 4, -48, { sway: 3, vy: -1.1, maxLife: 18 });
                     demoLoopTimer = setInterval(() => {
@@ -2107,8 +2137,9 @@ export function mountDualMascotStage(hostEl, options = {}) {
                     }, 1800);
                 } else if (loop && kind === 'nuzzle') {
                     const mid = Math.round((readStageWidth() - CANVAS_W) / 2);
-                    actors.crab.x = clampX(mid - 24);
-                    actors.cat.x = clampX(mid + 24);
+                    actors.crab.x = clampX(mid - 57);
+                    actors.cat.x = clampX(mid - 9);
+                    actors.dragon.x = clampX(mid + 64);
                     startClip(actors.crab, 'pet', dur, { face: 'right', rot: 4 });
                     startClip(actors.cat, 'groom', dur, { face: 'left', rot: -4 });
                     const cx = (actorCenterX(actors.crab) + actorCenterX(actors.cat)) / 2;
@@ -2119,17 +2150,17 @@ export function mountDualMascotStage(hostEl, options = {}) {
                         later(350, () => spawnParticle('heart', cx - 4, -50, { sway: 5, vy: -1.1, maxLife: 18 }));
                     }, 1700);
                 } else if (loop && kind === 'twinCheer') {
-                    startClip(actors.crab, 'trophy', dur);
-                    startClip(actors.cat, 'trophy', dur);
-                    burstConfetti(actorCenterX(actors.crab), -44, 8);
-                    burstConfetti(actorCenterX(actors.cat), -44, 8);
+                    for (const pet of troupe) {
+                        startClip(pet, 'trophy', dur);
+                        burstConfetti(actorCenterX(pet), actorHeadY(pet), 8);
+                    }
                     demoLoopTimer = setInterval(() => {
                         if (disposed || userPaused) return;
-                        startBallistic(actors.crab, 0, -4.4);
-                        startBallistic(actors.cat, 0, -4.8);
+                        for (const [i, pet] of troupe.entries()) {
+                            startBallistic(pet, 0, -4.4 - i * .4);
+                            burstConfetti(actorCenterX(pet), actorHeadY(pet), 8);
+                        }
                         ensurePhysicsLoop();
-                        burstConfetti(actorCenterX(actors.crab), -44, 8);
-                        burstConfetti(actorCenterX(actors.cat), -44, 8);
                     }, 2200);
                 } else {
                     const duetKey = kind === 'duet' ? null : kind;
@@ -2144,7 +2175,7 @@ export function mountDualMascotStage(hostEl, options = {}) {
                 }
             } else if (kind === 'doze') {
                 dozing = true;
-                for (const a of both) { a.clipPose = null; a.clipUntil = 0; }
+                for (const a of troupe) { a.clipPose = null; a.clipUntil = 0; }
                 resetHome(false);
                 syncTimer();
             } else if (kind === 'stack') {
@@ -2161,25 +2192,22 @@ export function mountDualMascotStage(hostEl, options = {}) {
                 }
             } else if (kind === 'poke') {
                 dozing = false;
-                triggerPoke(actors.crab);
-                triggerPoke(actors.cat);
+                troupe.forEach(triggerPoke);
                 if (loop) {
                     demoLoopTimer = setInterval(() => {
                         if (disposed || userPaused) return;
-                        triggerPoke(actors.crab);
-                        triggerPoke(actors.cat);
+                        troupe.forEach(triggerPoke);
                     }, 1500);
                 }
             } else if (kind === 'spinHop') {
                 dozing = false;
                 const hop = () => {
-                    startClip(actors.crab, 'spinHop', 1100);
-                    startClip(actors.cat, 'spinHop', 1100);
-                    startBallistic(actors.crab, 0, -4.8);
-                    startBallistic(actors.cat, 0, -5.2);
+                    for (const [i, pet] of troupe.entries()) {
+                        startClip(pet, 'spinHop', 1100);
+                        startBallistic(pet, 0, -4.8 - i * .4);
+                        burstConfetti(actorCenterX(pet), actorHeadY(pet), 6);
+                    }
                     ensurePhysicsLoop();
-                    burstConfetti(actorCenterX(actors.crab), -44, 6);
-                    burstConfetti(actorCenterX(actors.cat), -44, 6);
                 };
                 hop();
                 if (loop) {
@@ -2190,28 +2218,26 @@ export function mountDualMascotStage(hostEl, options = {}) {
             } else if (kind === 'walk') {
                 dozing = false;
                 resetHome(false);
-                startClip(actors.crab, 'walk', dur, { patrolDir: 1 });
-                startClip(actors.cat, 'walk', dur, { patrolDir: 1 });
+                for (const pet of troupe) startClip(pet, 'walk', dur, { patrolDir: 1 });
             } else if (kind === 'dangle') {
                 dozing = false;
                 resetHome(false);
                 actors.crab.y = -18;
                 actors.cat.y = -18;
+                actors.dragon.y = -18;
+                startClip(actors.dragon, 'dangle', dur, { rot: -6 });
                 startClip(actors.crab, 'dangle', dur, { rot: -8 });
                 startClip(actors.cat, 'dangle', dur, { rot: 8 });
             } else {
                 dozing = false;
                 const clipOpts = kind === 'sulk' ? { mirror: true, sym: 'vein' } : kind === 'tilt' ? { rot: -9, sym: 'q' } : kind === 'wow' ? { sym: 'bang' } : {};
-                startClip(actors.crab, kind, dur, clipOpts);
-                startClip(actors.cat, kind, dur, clipOpts);
+                for (const pet of troupe) startClip(pet, kind, dur, clipOpts);
                 if (kind === 'trophy') {
-                    burstConfetti(actorCenterX(actors.crab), -44, 8);
-                    burstConfetti(actorCenterX(actors.cat), -44, 8);
+                    for (const pet of troupe) burstConfetti(actorCenterX(pet), actorHeadY(pet), 8);
                     if (loop) {
                         demoLoopTimer = setInterval(() => {
                             if (disposed || userPaused) return;
-                            burstConfetti(actorCenterX(actors.crab), -44, 6);
-                            burstConfetti(actorCenterX(actors.cat), -44, 6);
+                            for (const pet of troupe) burstConfetti(actorCenterX(pet), actorHeadY(pet), 6);
                         }, 2400);
                     }
                 }
@@ -2270,7 +2296,7 @@ export function mountDualMascotStage(hostEl, options = {}) {
                 }
             }
             fxCanvas.remove();
-            for (const a of both) a.el?.remove();
+            for (const a of troupe) a.el?.remove();
         },
     };
 }

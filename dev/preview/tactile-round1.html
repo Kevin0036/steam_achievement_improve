@@ -1,0 +1,394 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>质感升级第 1 轮 · 新旧对照</title>
+
+<!--
+  B2 统一固定光源 / D4 去掉卡片阴影 blur 动画 / A1 连续书口页块厚度 / A2 贴地接触阴影与四风格桌面
+  的新旧对照页。计划见 docs/plans/2026-12-13-album-tactile-upgrade-plan.md。
+
+  · iframe 复用同源的 cardpack.html，新版 = 正式主题代码，原样不动；
+  · 旧版 = 同一份页面再叠一层 tactile-old.css（改造前的 card / book / albumstyles 规则快照），
+    并隐藏 .ac-book__block；旧版的 data-left-depth / data-right-depth 由本页脚本用 MutationObserver
+    依据 .ac-book__block--left / --right 各自的 data-leaves 叶数，按旧 book.js 的 depthLevel 档位模拟。
+    正式代码里还没有 .ac-book__block 时，脚本不碰深度属性（旧 book.js 自己会写）。
+  · 本页只在预览里用，不属于主题。
+
+  可选参数（会随按钮同步到地址栏）：
+    ?v=new|old|both   版本（默认 new）
+    ?album=grid|dots|astral|velvet
+    ?n=1|4            单卡 / 四卡
+    ?at=N             直接摊开到第 N 张
+-->
+
+<style>
+    :root {
+        --bg: #101012;
+        --bar: #18191d;
+        --line: rgba(255, 255, 255, 0.1);
+        --ink: #e8e4da;
+        --ink-dim: rgba(232, 228, 218, 0.58);
+        --accent: #cfae5f;
+        color-scheme: dark;
+    }
+    * { box-sizing: border-box; }
+    html, body { margin: 0; height: 100%; background: var(--bg); color: var(--ink); }
+    body {
+        display: flex;
+        flex-direction: column;
+        font: 13px/1.4 "Segoe UI", "Microsoft YaHei", system-ui, sans-serif;
+    }
+
+    .bar {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 6px 22px;
+        padding: 8px 16px;
+        background: var(--bar);
+        border-bottom: 1px solid var(--line);
+    }
+    .grp { display: flex; align-items: center; gap: 8px; }
+    .grp > .lab { color: var(--ink-dim); font-size: 12px; white-space: nowrap; }
+    .seg {
+        display: inline-flex;
+        padding: 2px;
+        gap: 2px;
+        background: rgba(255, 255, 255, 0.05);
+        border: 1px solid var(--line);
+        border-radius: 999px;
+    }
+    .seg button {
+        padding: 4px 12px;
+        color: var(--ink-dim);
+        font: inherit;
+        white-space: nowrap;
+        background: none;
+        border: 0;
+        border-radius: 999px;
+        cursor: pointer;
+    }
+    .seg button:hover { color: var(--ink); }
+    .seg button[aria-pressed="true"] {
+        color: #1a1710;
+        font-weight: 600;
+        background: var(--accent);
+    }
+    .seg button:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+    .info {
+        margin-left: auto;
+        color: var(--ink-dim);
+        font-size: 12px;
+        font-variant-numeric: tabular-nums;
+        white-space: nowrap;
+    }
+
+    .stage {
+        position: relative;
+        flex: 1;
+        min-height: 0;
+        display: grid;
+        grid-auto-flow: column;
+        grid-auto-columns: 1fr;
+        gap: 1px;
+        background: var(--line);
+    }
+    .pane { position: relative; min-width: 0; min-height: 0; background: #111; }
+    .pane iframe {
+        position: absolute;
+        inset: 0;
+        width: 100%;
+        height: 100%;
+        border: 0;
+        opacity: 0;
+        transition: opacity 0.18s ease;
+    }
+    .pane iframe[data-ready] { opacity: 1; }
+    .tag {
+        position: absolute;
+        bottom: 10px;
+        left: 12px;
+        z-index: 2;
+        padding: 3px 10px;
+        color: var(--ink);
+        font-size: 12px;
+        background: rgba(16, 16, 18, 0.72);
+        border: 1px solid var(--line);
+        border-radius: 999px;
+        pointer-events: none;
+    }
+    .pane[data-mode="old"] .tag { color: #f0b9a0; }
+    .pane[data-mode="new"] .tag { color: #b6e0b0; }
+
+    @media (max-width: 760px) {
+        .stage { grid-auto-flow: row; }
+        .info { margin-left: 0; }
+    }
+    @media (prefers-reduced-motion: reduce) {
+        .pane iframe { transition: none; }
+    }
+</style>
+</head>
+<body>
+
+<header class="bar">
+    <div class="grp"><span class="lab">版本</span>
+        <div class="seg" data-key="v">
+            <button data-val="new">新版</button>
+            <button data-val="old">旧版</button>
+            <button data-val="both">并排（旧 | 新）</button>
+        </div>
+    </div>
+    <div class="grp"><span class="lab">册子风格</span>
+        <div class="seg" data-key="album">
+            <button data-val="grid">方格黑卡</button>
+            <button data-val="dots">墨点手账</button>
+            <button data-val="astral">月相星图</button>
+            <button data-val="velvet">绿绒牌桌</button>
+        </div>
+    </div>
+    <div class="grp"><span class="lab">每页</span>
+        <div class="seg" data-key="n">
+            <button data-val="1">单卡</button>
+            <button data-val="4">四卡</button>
+        </div>
+    </div>
+    <div class="grp"><span class="lab">起始位置</span>
+        <div class="seg" data-key="at">
+            <button data-val="0">扉页</button>
+            <button data-val="12">第 12 张</button>
+            <button data-val="40">第 40 张</button>
+        </div>
+    </div>
+    <div class="info" id="info" aria-live="polite"></div>
+</header>
+
+<main class="stage" id="stage"></main>
+
+<script>
+(() => {
+    'use strict';
+
+    const DEFAULTS = { v: 'new', album: 'grid', n: '1', at: '0' };
+    const ALLOWED = {
+        v: ['new', 'old', 'both'],
+        album: ['grid', 'dots', 'astral', 'velvet'],
+        n: ['1', '4'],
+        at: ['0', '12', '40'],
+    };
+    const OLD_CSS_URL = new URL('tactile-old.css', location.href).href;
+
+    // ── 状态：同步到地址栏，刷新不丢 ────────────────────────────────────
+    const state = { ...DEFAULTS };
+    {
+        const q = new URLSearchParams(location.search);
+        for (const key of Object.keys(DEFAULTS)) {
+            const val = q.get(key);
+            if (val != null && (key === 'at' ? /^\d+$/.test(val) : ALLOWED[key].includes(val))) state[key] = val;
+        }
+    }
+    function saveState() {
+        const q = new URLSearchParams();
+        for (const [k, v] of Object.entries(state)) if (v !== DEFAULTS[k]) q.set(k, v);
+        const qs = q.toString();
+        try { history.replaceState(null, '', qs ? `?${qs}` : location.pathname); } catch { /* 沙箱里没有 history 也行 */ }
+    }
+
+    // ── 旧版书口档位：与改造前 book.js 的 depthLevel 完全一致 ───────────
+    function depthLevel(count) {
+        if (count <= 0) return 0;
+        if (count <= 2) return 1;
+        if (count <= 8) return 2;
+        if (count <= 20) return 3;
+        return 4;
+    }
+
+    // ── 单个 iframe 面板 ────────────────────────────────────────────────
+    class Pane {
+        constructor(mode) {
+            this.mode = mode; // 'old' | 'new'
+            this.el = document.createElement('div');
+            this.el.className = 'pane';
+            this.el.dataset.mode = mode;
+            const tag = document.createElement('div');
+            tag.className = 'tag';
+            tag.textContent = mode === 'old' ? '旧版 · 改造前规则快照' : '新版 · 正式主题代码';
+            this.frame = document.createElement('iframe');
+            this.frame.title = tag.textContent;
+            this.frame.addEventListener('load', () => this.onLoad());
+            this.el.append(tag, this.frame);
+            this.observer = null;
+            this.simulated = false;
+            this.readout = '';
+        }
+
+        load() {
+            this.teardown();
+            this.frame.removeAttribute('data-ready');
+            const q = new URLSearchParams({ binding: 'sequential', owner: 'Player' });
+            if (state.n === '4') q.set('perPage', '4');
+            if (state.at !== '0') q.set('at', state.at);
+            if (state.album !== 'grid') q.set('album', state.album);
+            this.frame.src = `cardpack.html${q.toString() ? `?${q}` : ''}`;
+        }
+
+        get doc() {
+            try { return this.frame.contentDocument; } catch { return null; }
+        }
+
+        onLoad() {
+            const doc = this.doc;
+            if (!doc || !doc.documentElement) return;
+            this.applyAlbum();
+            this.applyMode();
+            // 等两帧让样式落稳再显示，避免旧版闪一下新版
+            requestAnimationFrame(() => requestAnimationFrame(() => this.frame.setAttribute('data-ready', '')));
+        }
+
+        /** 册子风格就地切换：和 cardpack.html 里 ?album= 的做法一样，直接改 #host 的 data-album */
+        applyAlbum() {
+            const host = this.doc && this.doc.getElementById('host');
+            if (!host) return;
+            if (state.album === 'grid') delete host.dataset.album;
+            else host.dataset.album = state.album;
+        }
+
+        applyMode() {
+            const doc = this.doc;
+            if (!doc) return;
+            if (this.mode === 'old') this.enableOld(doc);
+            else this.disableOld(doc);
+        }
+
+        enableOld(doc) {
+            doc.documentElement.dataset.tactile = 'old';
+            if (!doc.getElementById('tactile-old-css')) {
+                const link = doc.createElement('link');
+                link.id = 'tactile-old-css';
+                link.rel = 'stylesheet';
+                link.href = OLD_CSS_URL;
+                doc.head.append(link); // 排在 cardpack.css 之后，且选择器带 html[data-tactile] + !important
+            }
+            if (this.observer) return;
+            const win = doc.defaultView;
+            const sync = () => this.syncDepth(doc);
+            this.observer = new win.MutationObserver(sync);
+            this.observer.observe(doc.documentElement, {
+                subtree: true,
+                childList: true,
+                attributes: true,
+                attributeFilter: ['data-leaves', 'data-left-depth', 'data-right-depth'],
+            });
+            sync();
+        }
+
+        disableOld(doc) {
+            this.teardown();
+            doc.documentElement.dataset.tactile = 'new';
+            const link = doc.getElementById('tactile-old-css');
+            if (link) link.remove();
+        }
+
+        /** 依据 .ac-book__block--left/--right 的 data-leaves 模拟旧版 data-left-depth / data-right-depth */
+        syncDepth(doc) {
+            const book = doc.querySelector('.ac-book');
+            if (!book) return;
+            const left = book.querySelector('.ac-book__block--left');
+            const right = book.querySelector('.ac-book__block--right');
+            if (!left && !right) { this.setReadout(null); return; } // 正式代码还没有页块层：交给旧 book.js 自己写
+            const lLeaves = Number(left && left.dataset.leaves) || 0;
+            const rLeaves = Number(right && right.dataset.leaves) || 0;
+            const ld = String(depthLevel(lLeaves));
+            const rd = String(depthLevel(rLeaves));
+            if (book.dataset.leftDepth !== ld) book.dataset.leftDepth = ld;
+            if (book.dataset.rightDepth !== rd) book.dataset.rightDepth = rd;
+            this.simulated = true;
+            this.setReadout({ lLeaves, rLeaves, ld, rd });
+        }
+
+        setReadout(r) {
+            const text = r
+                ? `旧版书口档位：左 ${r.ld}（${r.lLeaves} 叶） / 右 ${r.rd}（${r.rLeaves} 叶）`
+                : '旧版书口档位：正式代码还没有 .ac-book__block，沿用旧 book.js 自带的档位';
+            if (text === this.readout) return;
+            this.readout = text;
+            refreshInfo();
+        }
+
+        teardown() {
+            if (this.observer) { this.observer.disconnect(); this.observer = null; }
+            if (this.simulated) {
+                // 离开旧版：清掉本页模拟写入的档位，免得残留到新版
+                const doc = this.doc;
+                const book = doc && doc.querySelector('.ac-book');
+                if (book) { delete book.dataset.leftDepth; delete book.dataset.rightDepth; }
+                this.simulated = false;
+            }
+            this.readout = '';
+        }
+    }
+
+    // ── 舞台：新 / 旧 / 并排 ────────────────────────────────────────────
+    const stage = document.getElementById('stage');
+    const info = document.getElementById('info');
+    const panes = { old: new Pane('old'), new: new Pane('new') };
+
+    function refreshInfo() {
+        const parts = [];
+        if (state.v !== 'new' && panes.old.readout) parts.push(panes.old.readout);
+        info.textContent = parts.join(' · ');
+    }
+
+    function visiblePanes() {
+        return state.v === 'both' ? [panes.old, panes.new] : [panes[state.v]];
+    }
+
+    function mount({ reload }) {
+        const want = visiblePanes();
+        for (const pane of Object.values(panes)) if (!want.includes(pane) && pane.el.parentNode) { pane.teardown(); pane.el.remove(); }
+        const fresh = [];
+        for (const pane of want) {
+            if (!pane.el.parentNode) { stage.append(pane.el); fresh.push(pane); }
+        }
+        // 并排时旧在左、新在右
+        if (state.v === 'both') stage.append(panes.old.el, panes.new.el);
+        for (const pane of want) if (reload || fresh.includes(pane)) pane.load();
+        refreshInfo();
+    }
+
+    function syncButtons() {
+        for (const seg of document.querySelectorAll('.seg')) {
+            const key = seg.dataset.key;
+            for (const btn of seg.querySelectorAll('button')) {
+                btn.setAttribute('aria-pressed', String(btn.dataset.val === state[key]));
+            }
+        }
+    }
+
+    document.querySelector('.bar').addEventListener('click', event => {
+        const btn = event.target.closest('.seg button');
+        if (!btn) return;
+        const key = btn.parentNode.dataset.key;
+        if (state[key] === btn.dataset.val) return;
+        state[key] = btn.dataset.val;
+        saveState();
+        syncButtons();
+        if (key === 'album') {
+            // 就地切换，保留当前翻到的页
+            for (const pane of visiblePanes()) pane.applyAlbum();
+        } else if (key === 'v') {
+            mount({ reload: false });
+        } else {
+            // 单 / 四卡、起始位置要重新排版
+            mount({ reload: true });
+        }
+    });
+
+    syncButtons();
+    mount({ reload: true });
+})();
+</script>
+</body>
+</html>

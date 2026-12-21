@@ -861,10 +861,10 @@ export function Page({ onClose } = {}) {
         builtRef.current.manualRevision = state.manualRevision;
 
         // 新收录的完成日期有结果了：播入册动画
-        if (pending.size > 0 && state.intro.ready) {
+        if (pending.size > 0 && state.intro.ready && !state.fromCache && !state.syncing) {
             const book = bookRef.current;
             const appids = [...pending];
-            const token = {};
+            const token = { intro: state.intro };
             introRef.current = token;
             builtRef.current.order = orderedView.ids;
             builtRef.current.yearSig = yearPages ? createYearSnapshot(ordered, yearKeyOf) : null;
@@ -875,7 +875,7 @@ export function Page({ onClose } = {}) {
             book.introduce(ordered, appids).then((done) => {
                 if (introRef.current !== token) return;
                 introRef.current = null;
-                if (done) store.markIntroduced(appids);
+                if (done && store.getState().intro === token.intro) store.markIntroduced(appids);
             });
         }
 
@@ -884,7 +884,7 @@ export function Page({ onClose } = {}) {
         const changes = hiddenSet.size > 0
             ? rawChanges.filter((change) => !hiddenSet.has(change.appid))
             : rawChanges;
-        if (changes.length > 0 && !introRef.current && pending.size === 0 && !upgradeRef.current && !state.fromCache) {
+        if (changes.length > 0 && !introRef.current && pending.size === 0 && !upgradeRef.current && !state.fromCache && !state.syncing) {
             const book = bookRef.current;
             const token = { appids: new Set(changes.map(change => change.appid)) };
             upgradeRef.current = token;
@@ -894,7 +894,7 @@ export function Page({ onClose } = {}) {
             book.upgrade(ordered, changes).then((done) => {
                 if (upgradeRef.current !== token) return;
                 upgradeRef.current = null;
-                if (done) store.markUpgraded([...token.appids]);
+                if (done && store.getState().upgrade === state.upgrade) store.markUpgraded([...token.appids]);
             });
         }
     });

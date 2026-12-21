@@ -48,6 +48,7 @@ const KEY_MANUAL_TIME = `${NS}:v${CACHE_VERSION}:manual-time`;
 const KEY_EXTRA = `${NS}:v${CACHE_VERSION}:extra`;
 const KEY_FAILURES = `${NS}:v${CACHE_VERSION}:failures`;
 const KEY_SETS = `${NS}:v${CACHE_VERSION}:sets`;
+const KEY_REVIEW = `${NS}:v${CACHE_VERSION}:review-next`;
 const KEY_UPGRADED = `${NS}:v${CACHE_VERSION}:upgraded`;
 const KEY_HIDDEN = `${NS}:v${CACHE_VERSION}:hidden`;
 const RARE_CACHE_VERSION = 4;
@@ -105,6 +106,7 @@ export function setAccountScope(scope) {
     const next = scope == null || scope === '' ? null : String(scope);
     if (scopeReady && accountScope === next) return;
     flushWrites();
+    memoryStore = null;
     accountScope = next;
     scopeReady = true;
     if (next) migrateLegacyKeys(next);
@@ -191,6 +193,16 @@ function writeJsonNow(key, payload) {
         // 配额满了不能影响功能，静默降级
         warn('写入缓存失败（不影响功能）', err);
     }
+}
+
+/** 只保存下一个待查的游戏，重启后继续轮转，不把上次的判断当作永久结论。 */
+export function readReviewCursor() {
+    const id = readJson(KEY_REVIEW)?.appid;
+    return Number.isSafeInteger(id) && id > 0 ? id : null;
+}
+
+export function writeReviewCursor(appid) {
+    writeJsonNow(KEY_REVIEW, { appid });
 }
 
 function scheduleWrite(key, payloadFactory) {
@@ -343,7 +355,13 @@ export function readSets() {
 }
 
 /** @param {Map<number, SetsEntry>} sets */
-export function writeSets(sets) {
+export function writeSets(sets, { immediate = false } = {}) {
+    // Cross-window listeners read localStorage directly and cannot see pendingWrites.
+    if (immediate) {
+        pendingWrites.delete(KEY_SETS);
+        writeJsonNow(KEY_SETS, { entries: [...sets] });
+        return;
+    }
     writeJson(KEY_SETS, () => ({ entries: [...sets] }));
 }
 

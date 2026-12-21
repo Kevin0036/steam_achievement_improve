@@ -17,6 +17,44 @@ let browser;
 before(async () => { browser = await chromium.launch({ ...(process.env.AC_CHROMIUM ? { executablePath: process.env.AC_CHROMIUM } : { channel: 'msedge' }), headless: true }); });
 after(async () => { await browser?.close(); });
 
+test('底栏桌宠共用像素网格，三只都能举杯、休眠、恢复和卸载', async () => {
+    const page = await browser.newPage();
+    const errors = [];
+    page.on('pageerror', err => errors.push(err.message));
+    try {
+        await page.goto(BASE + '/preview/pixel-pets.html', { waitUntil: 'domcontentloaded' });
+        await page.waitForSelector('#sandboxStage [data-mascot-id="dragon"] canvas', { state: 'attached' });
+        const result = await page.evaluate(async () => {
+            const { mountDualMascotStage } = await import('/theme/plugin/src/pixelpets.js');
+            const stage = document.createElement('div');
+            stage.className = 'ac-bb-pets';
+            stage.style.width = '360px';
+            document.body.append(stage);
+            const rig = mountDualMascotStage(stage, { autoTheater: false, alwaysAnimate: true });
+            rig.setPaused(true);
+            const sprites = [...stage.querySelectorAll('[data-mascot-id] canvas')];
+            const ids = sprites.map(c => c.closest('[data-mascot-id]').dataset.mascotId);
+            const render = pose => {
+                rig.triggerDemo(pose, { loop: true });
+                rig.stepTick(2);
+                return sprites.map(c => c.toDataURL());
+            };
+            const idle = render('idle');
+            const changed = render('trophy').every((frame, i) => frame !== idle[i]);
+            rig.park();
+            const reclaimed = sprites.every(c => !c.width || !c.height);
+            rig.resume();
+            const restored = sprites.every(c => c.width === 96 && c.height === 84);
+            rig.dispose();
+            return { ids, changed, reclaimed, restored, left: stage.querySelectorAll('canvas').length };
+        });
+        assert.deepEqual(result, { ids: ['crab', 'cat', 'dragon'], changed: true, reclaimed: true, restored: true, left: 0 });
+        assert.deepEqual(errors, []);
+    } finally {
+        await page.close();
+    }
+});
+
 async function open(query) {
     const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
     const errors = [];
@@ -88,6 +126,59 @@ test('导出：一张都没选时不勾成就卡片，也不能只靠它开始�
     await page.close();
 });
 
+test('导出：无边框默认关闭，仅卡背变化，封面四角完整', async () => {
+    const { page } = await open('');
+    try {
+        await page.evaluate(() => window.__export.open());
+        const toggle = page.locator('[data-ac-borderless]');
+        assert.equal(await toggle.isChecked(), false);
+        await toggle.check();
+        const cards = page.locator('[data-type="cards"]');
+        await cards.uncheck();
+        assert.equal(await toggle.isDisabled(), true);
+        await cards.check();
+        assert.equal(await toggle.isChecked(), true);
+        const result = await page.evaluate(async () => {
+            const canvas = document.createElement('canvas');
+            canvas.width = 200;
+            canvas.height = 300;
+            const ctx = canvas.getContext('2d');
+            const colors = ['#ff0000', '#00ff00', '#0000ff', '#ffffff'];
+            ctx.fillStyle = '#404040';
+            ctx.fillRect(0, 0, 200, 300);
+            colors.forEach((color, i) => {
+                ctx.fillStyle = color;
+                ctx.fillRect(i % 2 ? 190 : 0, i > 1 ? 290 : 0, 10, 10);
+            });
+            const card = { ...window.__book.cards[0], art: { ...window.__book.cards[0].art, capsule: [canvas.toDataURL()] } };
+            const build = async (borderlessBack) => {
+                const { files, failed } = await window.__exportBuild({
+                    cards: [card], borderlessBack, types: { cards: true, tickets: false, stamps: false },
+                });
+                if (failed.length || files.length !== 3) throw Error(JSON.stringify(failed));
+                return files.map(f => f.blob);
+            };
+            const a = await build(false);
+            const b = await build(true);
+            const same = await Promise.all(a.map(async (blob, i) => {
+                const left = new Uint8Array(await blob.arrayBuffer());
+                const right = new Uint8Array(await b[i].arrayBuffer());
+                return left.length === right.length && left.every((byte, j) => byte === right[j]);
+            }));
+            const image = await createImageBitmap(b[1]);
+            canvas.width = image.width;
+            canvas.height = image.height;
+            ctx.drawImage(image, 0, 0);
+            const corners = [[5, 5], [814, 5], [5, 1114], [814, 1114]].map(([x, y]) =>
+                [...ctx.getImageData(x, y, 1, 1).data].slice(0, 3).map(c => Math.round(c / 255)));
+            return { same, size: [image.width, image.height], corners };
+        });
+        assert.deepEqual(result.same, [true, false, true]);
+        assert.deepEqual(result.size, [820, 1120]);
+        assert.deepEqual(result.corners, [[1,0,0], [0,1,0], [0,0,1], [1,1,1]]);
+    } finally { await page.close(); }
+});
+
 test('导出：只挑几张时编号仍是册子里的编号，烫金层照常一张', async () => {
     const { page, errors } = await open('');
     const result = await page.evaluate(async () => {
@@ -98,6 +189,62 @@ test('导出：只挑几张时编号仍是册子里的编号，烫金层照常�
     assert.deepEqual(result, ['No.003', 'No.003', 'No.010', 'No.010', '烫金层.png']);
     assert.deepEqual(errors, []);
     await page.close();
+});
+
+test('年度回顾：懒加载 10 → 24 项，只挂一次，DLC 分色并复制完整 PNG', async () => {
+    const page = await browser.newPage();
+    try {
+        await page.goto(BASE + '/theme/src/css/ac/art.css');
+        await page.setContent('<main><h2>您完成了 24 个成就集合</h2><div id="grid"></div><div><button>显示更多</button></div></main>');
+        for (const name of ['art', 'showcase']) await page.addStyleTag({ url: BASE + '/theme/src/css/ac/' + name + '.css' });
+        await page.evaluate(async (base) => {
+            const { mountReplay } = await import(base + '/theme/src/js/ac/replay.js');
+            const grid = document.getElementById('grid');
+            const append = count => {
+                const art = document.createElement('canvas');
+                const ctx = art.getContext('2d');
+                ctx.fillStyle = '#ff0000';
+                ctx.fillRect(0, 0, art.width, art.height);
+                for (let i = 0; i < count; ++i) {
+                    const row = document.createElement('div');
+                    row.innerHTML = '<div><img loading="lazy" src="' + art.toDataURL() + '"></div>' +
+                        '<div><span style="--award-base:var(--award-height)"><span style="--shine-index:0"><svg><stop stop-color="' +
+                        (i % 2 ? '#B658C4' : '#1A9FFF') + '"/></svg></span></span></div>' +
+                        '<div><div>游戏 ' + i + '</div><div>完成时间 12月13日</div></div>';
+                    grid.append(row);
+                }
+            };
+            append(10);
+            document.querySelector('button').onclick = event => {
+                event.target.remove();
+                setTimeout(() => append(14), 120);
+            };
+            Object.defineProperty(navigator, 'clipboard', { value: {
+                write: async ([item]) => {
+                    const bmp = await createImageBitmap(await item.getType('image/png'));
+                    const canvas = document.createElement('canvas');
+                    canvas.width = bmp.width;
+                    canvas.height = bmp.height;
+                    const ctx = canvas.getContext('2d');
+                    ctx.drawImage(bmp, 0, 0);
+                    window.result = [bmp.width, bmp.height, ...ctx.getImageData(920, 1700, 1, 1).data];
+                },
+            } });
+            mountReplay();
+            mountReplay();
+        }, BASE);
+        const button = page.locator('.ac-replay-copy');
+        await button.click({ timeout: 6000 });
+        await page.waitForFunction(() => window.result, null, { timeout: 6000 });
+        assert.equal(await button.count(), 1);
+        assert.deepEqual(await page.evaluate(() => {
+            const icons = document.querySelectorAll('[style*="--shine-index"]');
+            const styles = Array.from(icons, icon => getComputedStyle(icon).backgroundImage);
+            return [new Set(styles).size, styles.filter(s => s === styles[1]).length, styles.includes('none')];
+        }), [2, 12, false]);
+        assert.deepEqual(await page.evaluate(() => window.result), [1808, 1830, 255, 0, 0, 255]);
+        assert.match(await button.textContent(), /已复制/);
+    } finally { await page.close(); }
 });
 
 /* ── 年份目录 / 月份足迹 ────────────────────────────────────────────────── */

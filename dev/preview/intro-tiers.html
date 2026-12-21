@@ -9,6 +9,17 @@
   下面的 iframe 是真实的 cardpack.html，动画和音效都是正式代码，
   按卡片真实的游玩时长分档，这里只是挑一张对应档位的卡在册子上重播。
   按钮的点击会解锁 iframe 里的音频，所以这里不用先点书页就有声音。
+
+  质感第 2 轮加了一组「来处」。页面打开时是「正式默认」，和装进 Steam 的主题一致：
+    正式默认：标准档 = 原版流畅演出（背面朝上从书中央浮现 → 翻面 → 落槽）；厚重档 = B 卡套抽出
+  再往下是显式预览：选 A / B / C 后，标准档和厚重档都改走所选来处（含最后 25% 入膜插入），再点上面任意一档就能看到。
+    A 书下递入：从书下沿外被递进画面，先只露影子再见卡
+    B 卡套抽出：半透明卡套先出现，卡从里面抽出来
+    C 高处落影：从高处落下，影子先大而虚，再收紧成实影
+  只有显式的 a/b/c 才会写到 iframe 里 cardpack.html 的 <html data-ac-origin="a|b|c">（正式主题按这个属性挑演出）；
+  点「正式默认」（data-origin="default"）会撤掉这个属性、地址栏也不带 origin 参数。
+  「膜」下拉写 <html data-ac-film="a|b|off">，用来对照落槽遮挡在不同膜上的样子。
+  可选参数（随选择同步到地址栏，复制即可复现）：?origin=a|b|c（不写 = 正式默认）  ?film=a|b|off  ?album=grid|dots|astral|velvet  ?perPage=4
 -->
 
 <style>
@@ -24,7 +35,7 @@
     .tier:focus-visible { outline: 2px solid #d6b77a; outline-offset: 2px; }
     .tier b { display: block; font-size: 13.5px; font-weight: 600; }
     .tier span { display: block; font-size: 11.5px; color: #8e939b; }
-    .controls { flex: 0 0 auto; display: flex; flex-direction: column; justify-content: center; gap: 6px; font-size: 12px; color: #a3a8b0; }
+    .controls { flex: 1 1 100%; display: flex; flex-wrap: wrap; align-items: center; gap: 6px 18px; font-size: 12px; color: #a3a8b0; }
     .controls label { display: flex; align-items: center; gap: 6px; white-space: nowrap; }
     .controls select { padding: 2px 6px; color: #ebedf0; font: inherit; border: 1px solid #ffffff22; border-radius: 6px; background: #1d1d20; }
     .controls select:disabled { opacity: 0.45; }
@@ -33,6 +44,16 @@
     .sweep button:hover:not(:disabled) { border-color: #ffffff33; }
     .sweep button:disabled { cursor: wait; opacity: 0.6; }
     .sweep button:focus-visible { outline: 2px solid #d6b77a; outline-offset: 2px; }
+    /* 质感第 2 轮：新卡的「来处」A / B / C */
+    .origin { flex: 1 1 100%; display: flex; flex-wrap: wrap; align-items: stretch; gap: 8px; }
+    .origin__label { flex: 0 0 auto; align-self: center; padding-right: 4px; color: #a3a8b0; font-size: 12px; }
+    .origin__opt { flex: 1 1 190px; min-width: 190px; padding: 7px 12px; color: inherit; font: inherit; text-align: left; cursor: pointer; border: 1px solid #ffffff14; border-radius: 10px; background: #18181b; transition: border-color 120ms ease, background 120ms ease; }
+    .origin__opt:hover:not(:disabled) { border-color: #ffffff33; }
+    .origin__opt[aria-pressed="true"] { border-color: #7fb7d9; background: #172029; }
+    .origin__opt:disabled { cursor: wait; opacity: 0.6; }
+    .origin__opt:focus-visible { outline: 2px solid #7fb7d9; outline-offset: 2px; }
+    .origin__opt b { display: block; font-size: 13px; font-weight: 600; }
+    .origin__opt span { display: block; font-size: 11.5px; color: #8e939b; }
     iframe { flex: 1; width: 100%; min-height: 0; border: 0; background: #111; }
 </style>
 </head>
@@ -69,7 +90,23 @@
                     <option value="velvet">绿绒牌桌</option>
                 </select>
             </label>
+            <label>膜
+                <select id="film" title="护卡膜强度；入册的落槽遮挡和膜面反光都跟着它走">
+                    <option value="">正式默认（A）</option>
+                    <option value="a">A 克制</option>
+                    <option value="b">B 清晰</option>
+                    <option value="off">关闭（第 1 轮）</option>
+                </select>
+            </label>
             <label><input type="checkbox" id="sound" checked> 音效</label>
+        </div>
+        <!-- 质感第 2 轮：新卡从哪里来。默认 = 正式默认（不写 data-ac-origin）；切换立即生效，不用重载，再点上面的档位就能重播 -->
+        <div class="origin" role="group" aria-label="新卡来处">
+            <span class="origin__label">来处</span>
+            <button type="button" class="origin__opt" data-origin="default" aria-pressed="true"><b>正式默认</b><span>标准档：原版流畅演出；厚重档：B 卡套抽出</span></button>
+            <button type="button" class="origin__opt" data-origin="a" aria-pressed="false"><b>A · 书下递入</b><span>从书下沿外被递进画面，先只露影子再见卡</span></button>
+            <button type="button" class="origin__opt" data-origin="b" aria-pressed="false"><b>B · 卡套抽出</b><span>半透明卡套先出现，卡从里面抽出来</span></button>
+            <button type="button" class="origin__opt" data-origin="c" aria-pressed="false"><b>C · 高处落影</b><span>从高处落下，影子先大而虚，再收紧成实影</span></button>
         </div>
     </div>
     <iframe id="frame" title="入册动画预览"></iframe>
@@ -83,22 +120,60 @@ const perPage = document.getElementById('perPage');
 const album = document.getElementById('album');
 const sound = document.getElementById('sound');
 const slot = document.getElementById('slot');
+const film = document.getElementById('film');
+const origins = [...document.querySelectorAll('[data-origin]')];
 let loaded = () => {};
+
+// 质感第 2 轮：来处（正式默认 / A 书下递入 / B 卡套抽出 / C 高处落影）和膜强度。
+// 两者都写进地址栏，复制链接即可复现；来处就地切换，不重载册子。
+// 'default' = 不带 ?origin=、册子的 <html> 也不写 data-ac-origin，行为和正式主题一致。
+const ORIGINS = ['a', 'b', 'c'];
+const FILMS = ['a', 'b', 'off'];
+let origin = 'default';
+{
+    const saved = new URLSearchParams(location.search);
+    if (ORIGINS.includes(saved.get('origin'))) origin = saved.get('origin');
+    if (FILMS.includes(saved.get('film'))) film.value = saved.get('film');
+    if (['grid', 'dots', 'astral', 'velvet'].includes(saved.get('album'))) album.value = saved.get('album');
+    if (saved.get('perPage') === '4') perPage.value = '4';
+}
+function saveState() {
+    const q = new URLSearchParams();
+    if (origin !== 'default') q.set('origin', origin);
+    if (film.value) q.set('film', film.value);
+    if (album.value !== 'grid') q.set('album', album.value);
+    if (perPage.value === '4') q.set('perPage', '4');
+    const qs = q.toString();
+    try { history.replaceState(null, '', qs ? `?${qs}` : location.pathname); } catch { /* 沙箱里没有 history 也行 */ }
+}
+function syncOrigins() {
+    for (const button of origins) button.setAttribute('aria-pressed', String(button.dataset.origin === origin));
+}
+function applyOrigin() {
+    // 册子已经起来就直接改它的 <html data-ac-origin>（null = 撤掉属性 = 正式默认）；还没起来，load() 会把 ?origin= 带过去
+    try { frame.contentWindow?.__setOrigin?.(origin === 'default' ? null : origin); } catch { /* 还没加载好 */ }
+}
 
 function load() {
     const query = new URLSearchParams({ binding: 'sequential', fresh: '1', perPage: perPage.value, owner: 'Player' });
+    if (origin !== 'default') query.set('origin', origin);
     if (album.value !== 'grid') query.set('album', album.value);
+    if (film.value) query.set('film', film.value);
     if (!sound.checked) query.set('introSound', '0');
     slot.disabled = perPage.value !== '4';
     if (slot.disabled) slot.value = '';
+    saveState();
+    for (const button of [...buttons, ...sweeps]) button.disabled = true;
     frame.src = `./cardpack.html?${query}`;
     return new Promise((resolve) => { loaded = resolve; });
 }
 
 function setBusy(busy) {
     for (const button of [...buttons, ...sweeps]) button.disabled = busy;
+    for (const button of origins) button.disabled = busy;
     perPage.disabled = busy;
     album.disabled = busy;
+    film.disabled = busy;
     sound.disabled = busy;
     slot.disabled = busy || perPage.value !== '4';
 }
@@ -139,11 +214,25 @@ async function sweep(style) {
 
 for (const button of buttons) button.addEventListener('click', () => run(button.dataset.tier, button.dataset.style ?? null, button));
 for (const button of sweeps) button.addEventListener('click', () => sweep(button.dataset.sweep));
-for (const control of [perPage, album, sound]) control.addEventListener('change', load);
+for (const control of [perPage, album, film, sound]) control.addEventListener('change', load);
+for (const button of origins) {
+    button.addEventListener('click', () => {
+        origin = button.dataset.origin;
+        syncOrigins();
+        saveState();
+        applyOrigin();
+    });
+}
+syncOrigins();
 
-frame.addEventListener('load', async () => {
+function bindBook() {
     const target = frame.contentWindow;
-    for (let i = 0; i < 40 && !target.__introCard; i += 1) await new Promise((resolve) => setTimeout(resolve, 100));
+    if (!target.__introCard) {
+        target.addEventListener('ac-preview-ready', bindBook, { once: true });
+        return;
+    }
+    // 切换版式时也可更改来处。应用加载期间的最后一次选择（正式默认会撤掉属性）。
+    applyOrigin();
     for (const button of buttons) {
         const upgrade = button.dataset.tier === 'upgrade';
         const card = upgrade ? target.__upgradeCard?.() : target.__introCard?.(button.dataset.tier);
@@ -157,7 +246,8 @@ frame.addEventListener('load', async () => {
     }
     for (const button of sweeps) button.disabled = false;
     loaded();
-});
+}
+frame.addEventListener('load', bindBook);
 
 load();
 </script>

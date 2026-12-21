@@ -37,6 +37,15 @@ const DLC_DONE = NOW - 3 * DAY;
 
 /** 每款游戏：集合定义 + 成就 + 本人集合完成标记 + 进度条目 */
 const GAMES = {
+    // 只一个本体集合，52 项全部解锁，旧缓存和最新记录总数相同。
+    3052: {
+        name: 'Avatar (52/52)',
+        playtime: 5142,
+        groups: [],
+        achievements: Array.from({ length: 52 }, (_, i) => A('A' + i, 0, i < 34 ? 5 : 30, true, i === 51 ? DLC_DONE : BASE_DONE)),
+        userGroups: [{ groupid: 0, is_completed: true }],
+        progress: { unlocked: 52, total: 52, all_unlocked: true, groups_completed_base: 1, groups_total_base: 1, base_game_total: 52 },
+    },
     // 编程农场：本体 6 个全拿了，新出的 DLC 集合没买（3 个，拿不到）
     3001: {
         name: 'Farmer (DLC 没买)',
@@ -343,6 +352,21 @@ console.log('\n── 第二次打开：成绩单缓存 ────────
     const asked = [...setCalls.keys()].filter((id) => id !== 3007);
     eq('进度没变的游戏不重查集合', asked, []);
     eq('第二次打开：还是没有翻新', store.getState().upgrade.changes, []);
+}
+
+{
+    const dates = cache.readDates();
+    dates.set(3052, { completedAt: BASE_DONE, rare: 34, common: 18, unrated: 0, total: 52, fetchedAt: Date.now() });
+    cache.writeDates(dates);
+    cache.flushWrites();
+    await store.refresh();
+    eq('52/52：最新解锁替换同总数的旧日期', cardOf(3052)?.completedAt, DLC_DONE);
+    eq('52/52：更新日期缓存并保留奖杯', [cache.readDates().get(3052)?.completedAt, cardOf(3052)?.rare, cardOf(3052)?.common], [DLC_DONE, 34, 18]);
+    store.setManualDate(3052, BASE_DONE);
+    await store.refresh();
+    eq('52/52：手动日期仍优先', cardOf(3052)?.completedAt, BASE_DONE);
+    store.clearManualDate(3052);
+    eq('52/52：清除手动日期后恢复最新解锁', cardOf(3052)?.completedAt, DLC_DONE);
 }
 
 console.log('\n── 从 1.2.2 升级：日期缓存里还是最后一个（DLC）成就那天 ──');

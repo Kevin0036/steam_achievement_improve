@@ -21,8 +21,33 @@
 
 @import url("./tokens.css");
 
-/* ── 网格：保留 Valve 的两列 / 窄屏单列，只放宽一点间距 ─────────────────── */
+/* Steam Replay 2026 的已完成集合列表。保留原生奖章的布局与闪光。 */
+[data-ac-replay-grid] [style*="--award-base"] [style*="--shine-index"] {
+    width: calc(var(--award-base) * 100 / 118);
+    background: var(--ac-badge-img) center / contain no-repeat;
+    filter: drop-shadow(0 2px 3px #0007);
+}
+[data-ac-replay-grid] :is(.TXcYUD1Db2M-, [style*="--award-base"]:has(stop[stop-color="#B658C4" i])) [style*="--shine-index"] {
+    background-image: var(--ac-badge-img-dlc);
+}
+[data-ac-replay-grid] [style*="--award-base"] [style*="--shine-index"] > * {
+    visibility: hidden;
+}
+.ac-replay-copy {
+    display: block;
+    margin: 18px auto 0;
+    padding: 10px 20px;
+    border: 1px solid #8ed1ff73;
+    border-radius: 5px;
+    background: #172f4cdb;
+    color: #d5edff;
+    font: 600 15px/1.4 sans-serif;
+    cursor: pointer;
+}
+.ac-replay-copy:hover { background: #225a85; color: white; }
+.ac-replay-copy:disabled { opacity: .75; cursor: progress; }
 
+/* ── 网格：保留 Valve 的两列 / 窄屏单列，只放宽一点间距 ─────────────────── */
 html body.profile_page .showcase_achievementscompletionist_slots {
     gap: 14px 10px;
 }

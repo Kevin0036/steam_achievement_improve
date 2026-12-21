@@ -1,11 +1,11 @@
 # 第三方组件
 
-## Millennium v3.6.3
+## Millennium v3.8.0
 
 - 项目：https://github.com/SteamClientHomebrew/Millennium
-- 发布页：https://github.com/SteamClientHomebrew/Millennium/releases/tag/v3.6.3
-- 文件：`millennium-v3.6.3-windows-x86_64.zip`
-- SHA256：`cd78cf680563491d24f58a4fc948dcfc7cb3b38523ac80162845e52b06151cc2`
+- 发布页：https://github.com/SteamClientHomebrew/Millennium/releases/tag/v3.8.0
+- 文件：`millennium-v3.8.0-windows-x86_64.zip`
+- SHA256：`33819a491225f36c3a1ff030a332937eeb7e0ee3ebf7a0b9558457c01c317579`
 - 许可证：MIT，见 `LICENSE-Millennium.md`
 
 懒人包仅将该官方发布包原样封装并解压到 Steam 目录，未修改其中的二进制文件。Millennium 的更新由上游维护，本仓库不提供修改版。

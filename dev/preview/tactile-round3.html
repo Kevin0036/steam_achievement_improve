@@ -1,0 +1,735 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>质感升级第 3 轮 · 抽出检视预览台</title>
+
+<!--
+  B3 抽出检视 / B4 套内微倾收束 / B5 临界阻尼弹簧 / B6 卡片侧边厚度 的轻量中文预览台（第 3 轮）。
+  计划见 docs/plans/2026-12-13-album-tactile-upgrade-plan.md。
+
+  · iframe 复用同源的 cardpack.html，渲染与演出全部使用正式主题代码，本页不另写任何演出；
+  · 仅通过同源 DOM 接口与书册交互：
+      抽出：点击 .ac-slot > .ac-card[tabindex="0"] > .ac-inspect-trigger（或聚焦按 Space / Enter、左键拖动 ≥10px）
+      翻面：点击 .ac-inspect__controls 内的 button.ac-inspect__flip（或按 F、水平拖动 1× 卡宽 ≈ 180°）
+      放回：点击 .ac-inspect__controls 内的 button.ac-inspect__close（或点背景 .ac-inspect__veil、按 Esc）
+  · 本页只在预览里用，不属于主题。
+
+  可选参数（会随按钮与翻页同步到地址栏，复制链接即可复现）：
+    ?n=1|4                           单卡 / 四卡（默认 1）
+    ?album=grid|dots|astral|velvet   四种册子风格（默认 grid）
+    ?film=a|off                      护卡膜：A 克制 / 关闭（默认 a）
+    ?at=N                            直接摊开到第 N 张（默认 0 扉页）
+    ?hints=0|1                       是否显示右下角手势与快捷键提示（默认 1）
+-->
+
+<style>
+    :root {
+        --bg: #0e0f12;
+        --bar: #16171b;
+        --surface: rgba(255, 255, 255, 0.045);
+        --surface-hover: rgba(255, 255, 255, 0.09);
+        --line: rgba(255, 255, 255, 0.09);
+        --ink: #ece8de;
+        --ink-dim: rgba(236, 232, 222, 0.58);
+        --ink-faint: rgba(236, 232, 222, 0.36);
+        --accent: #cfae5f;
+        --accent-ink: #1a160e;
+        --ready: #9dd8a3;
+        --opening: #e6c678;
+        --closing: #f0b395;
+        color-scheme: dark;
+    }
+    * { box-sizing: border-box; }
+    html, body {
+        margin: 0;
+        height: 100%;
+        overflow: hidden;
+        background: var(--bg);
+        color: var(--ink);
+    }
+    body {
+        display: flex;
+        flex-direction: column;
+        font: 12.5px/1.4 "Microsoft YaHei UI", "Microsoft YaHei", "Segoe UI", system-ui, sans-serif;
+    }
+
+    /* ── 顶栏：紧凑单行，尽量把空间让给书册 ───────────────────────────── */
+    .bar {
+        flex: none;
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 6px 14px;
+        min-height: 42px;
+        padding: 5px 12px;
+        background: var(--bar);
+        border-bottom: 1px solid var(--line);
+    }
+    .grp {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+    }
+    .lab {
+        color: var(--ink-dim);
+        font-size: 11.5px;
+        white-space: nowrap;
+        user-select: none;
+    }
+    .seg {
+        display: inline-flex;
+        align-items: center;
+        padding: 2px;
+        gap: 2px;
+        background: var(--surface);
+        border: 1px solid var(--line);
+        border-radius: 999px;
+    }
+    .seg button,
+    .act-btn {
+        height: 25px;
+        padding: 0 10px;
+        color: var(--ink-dim);
+        font: inherit;
+        white-space: nowrap;
+        background: none;
+        border: 0;
+        border-radius: 999px;
+        cursor: pointer;
+        transition: color 120ms ease, background 120ms ease, border-color 120ms ease, opacity 120ms ease;
+    }
+    .seg button:hover:not(:disabled),
+    .act-btn:hover:not(:disabled) {
+        color: var(--ink);
+        background: var(--surface-hover);
+    }
+    .seg button[aria-pressed="true"] {
+        color: var(--accent-ink);
+        font-weight: 600;
+        background: var(--accent);
+    }
+    .seg--icon button {
+        padding: 0 8px;
+        font-size: 11px;
+    }
+    .seg button:disabled,
+    .act-btn:disabled {
+        opacity: 0.36;
+        cursor: not-allowed;
+    }
+    .seg button:focus-visible,
+    .act-btn:focus-visible {
+        outline: 2px solid var(--accent);
+        outline-offset: 1px;
+    }
+
+    /* 右侧一键操作组 */
+    .actions {
+        margin-left: auto;
+        display: flex;
+        align-items: center;
+        gap: 6px;
+    }
+    .act-group {
+        display: inline-flex;
+        align-items: center;
+        gap: 4px;
+        padding: 2px;
+        background: var(--surface);
+        border: 1px solid var(--line);
+        border-radius: 999px;
+    }
+    .act-btn--primary:not(:disabled) {
+        color: var(--accent-ink);
+        font-weight: 600;
+        background: var(--accent);
+    }
+    .act-btn--primary:hover:not(:disabled) {
+        background: #dbbd73;
+        color: var(--accent-ink);
+    }
+    .act-btn--hint {
+        height: 29px;
+        padding: 0 10px;
+        border: 1px solid var(--line);
+        background: var(--surface);
+        font-size: 11.5px;
+    }
+    .act-btn--hint[aria-pressed="true"] {
+        color: var(--ink);
+        border-color: rgba(207, 174, 95, 0.42);
+        background: rgba(207, 174, 95, 0.14);
+    }
+
+    /* ── 书册舞台：占满剩余全部可视面积 ─────────────────────────────────── */
+    .stage {
+        position: relative;
+        flex: 1;
+        min-height: 0;
+        background: #111;
+    }
+    .stage iframe {
+        position: absolute;
+        inset: 0;
+        width: 100%;
+        height: 100%;
+        border: 0;
+        opacity: 0;
+        transition: opacity 0.18s ease;
+    }
+    .stage iframe[data-ready] { opacity: 1; }
+
+    /* ── 底部悬浮角落浮标（不挤占舞台高度，不遮挡书册中心与书签） ─────── */
+    .hud {
+        position: absolute;
+        inset: auto 12px 10px 12px;
+        z-index: 3;
+        display: flex;
+        flex-wrap: wrap;
+        justify-content: space-between;
+        align-items: flex-end;
+        gap: 8px 12px;
+        pointer-events: none;
+    }
+    .pill {
+        display: inline-flex;
+        align-items: center;
+        flex-wrap: wrap;
+        gap: 6px 10px;
+        max-width: 100%;
+        padding: 5px 11px;
+        color: var(--ink-dim);
+        font-size: 11.5px;
+        line-height: 1.35;
+        background: rgba(15, 16, 20, 0.78);
+        border: 1px solid rgba(255, 255, 255, 0.11);
+        border-radius: 10px;
+        backdrop-filter: blur(8px);
+        font-variant-numeric: tabular-nums;
+    }
+    .status-dot {
+        width: 7px;
+        height: 7px;
+        flex: none;
+        border-radius: 50%;
+        background: var(--ink-faint);
+        transition: background 150ms ease, box-shadow 150ms ease;
+    }
+    .pill[data-phase="idle"] .status-dot {
+        background: var(--accent);
+        opacity: 0.72;
+    }
+    .pill[data-phase="opening"] .status-dot {
+        background: var(--opening);
+        box-shadow: 0 0 0 3px rgba(230, 198, 120, 0.22);
+    }
+    .pill[data-phase="ready"] .status-dot {
+        background: var(--ready);
+        box-shadow: 0 0 0 3px rgba(157, 216, 163, 0.22);
+    }
+    .pill[data-phase="closing"] .status-dot {
+        background: var(--closing);
+        box-shadow: 0 0 0 3px rgba(240, 179, 149, 0.22);
+    }
+    .status-main {
+        color: var(--ink);
+        font-weight: 500;
+    }
+    .status-sub {
+        color: var(--ink-dim);
+    }
+
+    .hint-pill {
+        gap: 4px 12px;
+    }
+    .hint-pill[hidden] { display: none; }
+    .hint-sec {
+        display: inline-flex;
+        align-items: center;
+        flex-wrap: wrap;
+        gap: 4px 6px;
+        opacity: 0.56;
+        transition: opacity 150ms ease;
+    }
+    .hint-sec[data-active="true"] {
+        opacity: 1;
+        color: var(--ink);
+    }
+    .hint-sec + .hint-sec {
+        padding-left: 10px;
+        border-left: 1px solid var(--line);
+    }
+    .hint-title {
+        color: var(--accent);
+        font-weight: 600;
+    }
+    .hint-pill kbd {
+        display: inline-block;
+        padding: 0 5px;
+        color: var(--ink);
+        font: 10.5px/1.5 ui-monospace, "Cascadia Mono", Consolas, monospace;
+        background: rgba(255, 255, 255, 0.08);
+        border: 1px solid rgba(255, 255, 255, 0.16);
+        border-bottom-color: rgba(255, 255, 255, 0.08);
+        border-radius: 4px;
+    }
+
+    @media (max-width: 980px) {
+        .actions { margin-left: 0; }
+        .hint-sec + .hint-sec {
+            padding-left: 0;
+            border-left: 0;
+        }
+    }
+    @media (prefers-reduced-motion: reduce) {
+        .stage iframe,
+        .seg button,
+        .act-btn,
+        .status-dot,
+        .hint-sec { transition: none; }
+    }
+</style>
+</head>
+<body>
+
+<header class="bar">
+    <div class="grp">
+        <span class="lab">每页</span>
+        <div class="seg" data-key="n" role="group" aria-label="每页卡数">
+            <button type="button" data-val="1">单卡</button>
+            <button type="button" data-val="4">四卡</button>
+        </div>
+    </div>
+
+    <div class="grp">
+        <span class="lab">风格</span>
+        <div class="seg" data-key="album" role="group" aria-label="册子风格">
+            <button type="button" data-val="grid">方格黑卡</button>
+            <button type="button" data-val="dots">墨点手账</button>
+            <button type="button" data-val="astral">月相星图</button>
+            <button type="button" data-val="velvet">绿绒牌桌</button>
+        </div>
+    </div>
+
+    <div class="grp">
+        <span class="lab">护膜</span>
+        <div class="seg" data-key="film" role="group" aria-label="透明护卡膜">
+            <button type="button" data-val="a" title="膜 A：克制，第 2 轮默认">A 克制</button>
+            <button type="button" data-val="off" title="关闭护卡膜，回到无膜开槽">关闭</button>
+        </div>
+    </div>
+
+    <div class="grp">
+        <span class="lab">翻页</span>
+        <div class="seg seg--icon" data-turn role="group" aria-label="翻页">
+            <button type="button" data-dir="-1" title="上一页">◀</button>
+            <button type="button" data-dir="1" title="下一页">▶</button>
+        </div>
+    </div>
+
+    <div class="actions">
+        <div class="act-group" role="group" aria-label="检视操作">
+            <button type="button" class="act-btn act-btn--primary" data-act="extract" title="抽出当前页第一张卡">一键抽出</button>
+            <button type="button" class="act-btn" data-act="flip" title="翻面（快捷键 F）">翻面</button>
+            <button type="button" class="act-btn" data-act="close" title="放回（快捷键 Esc）">放回</button>
+        </div>
+        <button type="button" class="act-btn act-btn--hint" data-act="hints" aria-pressed="true" title="显示或收起右下角操作提示">提示</button>
+    </div>
+</header>
+
+<main class="stage">
+    <iframe id="frame" title="成就收藏册 · 第 3 轮抽出检视"></iframe>
+
+    <div class="hud" aria-live="polite">
+        <div class="pill" id="statusPill" data-phase="idle">
+            <span class="status-dot" aria-hidden="true"></span>
+            <span class="status-main" id="statusMain">载入书册中…</span>
+            <span class="status-sub" id="statusSub"></span>
+        </div>
+
+        <div class="pill hint-pill" id="hintPill">
+            <span class="hint-sec" id="hintIdle" data-active="true">
+                <span class="hint-title">抽出</span>
+                <span>左键拖动 ≥10px</span>
+                <span>·</span>
+                <span>聚焦 <kbd>Space</kbd>/<kbd>Enter</kbd></span>
+            </span>
+            <span class="hint-sec" id="hintInspect" data-active="false">
+                <span class="hint-title">检视</span>
+                <span>水平拖动旋转（1×卡宽≈180°）</span>
+                <span>·</span>
+                <span><kbd>F</kbd> 翻面</span>
+                <span>·</span>
+                <span>点背景 / <kbd>Esc</kbd> 插回</span>
+            </span>
+        </div>
+    </div>
+</main>
+
+<script>
+(() => {
+    'use strict';
+
+    const DEFAULTS = { n: '1', album: 'grid', film: 'a', at: '0', hints: '1' };
+    const ALLOWED = {
+        n: ['1', '4'],
+        album: ['grid', 'dots', 'astral', 'velvet'],
+        film: ['a', 'off'],
+        hints: ['0', '1'],
+    };
+
+    const PHASE_LABELS = {
+        opening: '抽出中',
+        ready: '检视中',
+        closing: '插回中',
+    };
+
+    // ── 状态：同步到地址栏，刷新与分享可精确复现 ──────────────────────────
+    const state = { ...DEFAULTS };
+    {
+        const q = new URLSearchParams(location.search);
+        for (const key of Object.keys(ALLOWED)) {
+            const val = q.get(key);
+            if (val != null && ALLOWED[key].includes(val)) state[key] = val;
+        }
+        const at = q.get('at');
+        if (at != null && /^\d+$/.test(at)) state.at = at;
+    }
+
+    function saveState() {
+        const q = new URLSearchParams();
+        for (const [k, v] of Object.entries(state)) {
+            if (v !== DEFAULTS[k]) q.set(k, v);
+        }
+        const qs = q.toString();
+        try {
+            history.replaceState(null, '', qs ? `?${qs}` : location.pathname);
+        } catch {
+            /* 沙箱环境允许忽略 history 错误 */
+        }
+    }
+
+    // ── DOM 引用 ────────────────────────────────────────────────────────
+    const frame = document.getElementById('frame');
+    const statusPill = document.getElementById('statusPill');
+    const statusMain = document.getElementById('statusMain');
+    const statusSub = document.getElementById('statusSub');
+    const hintPill = document.getElementById('hintPill');
+    const hintIdle = document.getElementById('hintIdle');
+    const hintInspect = document.getElementById('hintInspect');
+
+    const btnExtract = document.querySelector('[data-act="extract"]');
+    const btnFlip = document.querySelector('[data-act="flip"]');
+    const btnClose = document.querySelector('[data-act="close"]');
+    const btnHints = document.querySelector('[data-act="hints"]');
+
+    let observer = null;
+    let rafId = 0;
+    let lastPageKey = '';
+    let lastStatusSig = '';
+
+    function getDoc() {
+        try { return frame.contentDocument; } catch { return null; }
+    }
+
+    function getBook() {
+        const win = frame.contentWindow;
+        return frame.hasAttribute('data-ready') && win && win.__book ? win.__book : null;
+    }
+
+    /** 换算当前摊开位置为 ?at=N，用于跨版式切换与地址栏复现 */
+    function readCurrentAt() {
+        const book = getBook();
+        if (!book) return null;
+        if (book.page <= 0) return 0;
+        if (book.page >= book.pageCount) return book.cards.length + 1;
+        return book.page * Number(state.n) + 1;
+    }
+
+    // ── 同源 DOM 接口查询与模拟触发 ──────────────────────────────────────
+    function findInspectCard(doc) {
+        if (!doc) return null;
+        return (
+            doc.querySelector('.ac-slot > .ac-card[tabindex="0"][data-side="front"]') ??
+            doc.querySelector('.ac-slot > .ac-card[tabindex="0"]')
+        );
+    }
+
+    function findInspectOverlay(doc) {
+        return doc ? doc.querySelector('.ac-book[data-inspecting] > .ac-inspect, .ac-inspect') : null;
+    }
+
+    function findCloseButton(doc) {
+        return doc ? doc.querySelector('.ac-inspect__controls button.ac-inspect__close, .ac-inspect__close') : null;
+    }
+
+    function parseRotateY(rotor) {
+        if (!rotor) return null;
+        const transform = rotor.style.transform || '';
+        const match = transform.match(/rotateY\(\s*([-+]?\d*\.?\d+)(deg|rad|turn)?\s*\)/i);
+        if (!match) return null;
+        const raw = Number(match[1]);
+        if (!Number.isFinite(raw)) return null;
+        const unit = (match[2] || 'deg').toLowerCase();
+        if (unit === 'rad') return (raw * 180) / Math.PI;
+        if (unit === 'turn') return raw * 360;
+        return raw;
+    }
+
+    // ── 状态刷新（只读 DOM，不动任何演出） ────────────────────────────────
+    function syncUI() {
+        rafId = 0;
+        const doc = getDoc();
+        const ready = frame.hasAttribute('data-ready') && !!doc?.defaultView?.__book;
+        const book = ready ? doc.defaultView.__book : null;
+
+        // 同步页码到地址栏，刷新可直接回到当前页
+        if (book) {
+            const pageKey = `${book.page}/${book.pageCount}`;
+            if (pageKey !== lastPageKey) {
+                lastPageKey = pageKey;
+                const pos = readCurrentAt();
+                if (pos != null && String(pos) !== state.at) {
+                    state.at = String(pos);
+                    saveState();
+                }
+            }
+        }
+
+        const inspectEl = ready ? findInspectOverlay(doc) : null;
+        const bookEl = ready ? doc.querySelector('.ac-book') : null;
+        const inspecting = !!(inspectEl || bookEl?.hasAttribute('data-inspecting'));
+        const phase = inspecting
+            ? (inspectEl?.getAttribute('data-phase') || 'ready')
+            : 'idle';
+
+        const card = ready && !inspecting ? findInspectCard(doc) : null;
+        const closeBtn = ready && inspecting ? findCloseButton(doc) : null;
+
+        btnExtract.disabled = !ready || inspecting || !card;
+        btnFlip.disabled = !ready || !inspecting || phase !== 'ready';
+        btnClose.disabled = !ready || !inspecting || !closeBtn || closeBtn.disabled || phase === 'closing';
+
+        hintIdle.dataset.active = String(!inspecting);
+        hintInspect.dataset.active = String(inspecting);
+
+        // 组装简洁的实时状态读数
+        let mainText = '载入书册中…';
+        let subText = '';
+        if (ready && book) {
+            const filmLabel = state.film === 'off' ? '膜关闭' : '膜 A';
+            const pageText = `第 ${book.page}/${book.pageCount} 页`;
+            if (inspecting) {
+                const phaseText = PHASE_LABELS[phase] || phase;
+                const rotor = inspectEl?.querySelector('.ac-inspect__rotor');
+                const deg = parseRotateY(rotor);
+                const slotted = doc.querySelectorAll('.ac-slot[data-inspecting]').length;
+                if (deg != null) {
+                    const norm = ((deg % 360) + 360) % 360;
+                    const side = norm > 90 && norm < 270 ? '背面' : '正面';
+                    mainText = `${phaseText} · ${side} ${deg.toFixed(1)}°`;
+                } else {
+                    mainText = `${phaseText} (${phase})`;
+                }
+                subText = `${pageText} · ${filmLabel}${slotted ? ' · 原卡位留空' : ''}`;
+            } else {
+                const cards = doc.querySelectorAll('.ac-slot > .ac-card[tabindex="0"]').length;
+                mainText = cards > 0 ? `待命 · 当前页 ${cards} 张可拖出` : '待命 · 此页没有可抽出的卡片';
+                subText = `${pageText} · ${filmLabel}`;
+            }
+        }
+
+        const sig = `${phase}|${mainText}|${subText}`;
+        if (sig !== lastStatusSig) {
+            lastStatusSig = sig;
+            statusPill.dataset.phase = PHASE_LABELS[phase] ? phase : 'idle';
+            statusMain.textContent = mainText;
+            statusSub.textContent = subText;
+        }
+    }
+
+    function scheduleSync() {
+        if (!rafId) rafId = requestAnimationFrame(syncUI);
+    }
+
+    function teardownObserver() {
+        if (observer) {
+            observer.disconnect();
+            observer = null;
+        }
+        if (rafId) {
+            cancelAnimationFrame(rafId);
+            rafId = 0;
+        }
+        lastPageKey = '';
+        lastStatusSig = '';
+    }
+
+    // ── 加载与原地切换 ──────────────────────────────────────────────────
+    function applyAlbum() {
+        const host = getDoc()?.getElementById('host');
+        if (!host) return;
+        if (state.album === 'grid') delete host.dataset.album;
+        else host.dataset.album = state.album;
+    }
+
+    function applyFilm() {
+        const doc = getDoc();
+        if (!doc) return;
+        const win = doc.defaultView;
+        if (typeof win?.__setFilm === 'function') {
+            win.__setFilm(state.film);
+        } else {
+            doc.documentElement.setAttribute('data-ac-film', state.film);
+        }
+        scheduleSync();
+    }
+
+    function loadBook() {
+        teardownObserver();
+        frame.removeAttribute('data-ready');
+        syncUI();
+
+        const q = new URLSearchParams({
+            binding: 'sequential',
+            owner: 'Player',
+            film: state.film,
+        });
+        if (state.n === '4') q.set('perPage', '4');
+        if (state.at !== '0') q.set('at', state.at);
+        if (state.album !== 'grid') q.set('album', state.album);
+        frame.src = `cardpack.html?${q}`;
+    }
+
+    function bindBook() {
+        const doc = getDoc();
+        if (!doc?.defaultView || doc.URL === 'about:blank') return;
+        if (!doc.defaultView.__book) {
+            doc.defaultView.addEventListener('ac-preview-ready', () => {
+                if (getDoc() === doc) bindBook();
+            }, { once: true });
+            return;
+        }
+
+        applyAlbum();
+        applyFilm();
+
+        if (!observer) {
+            const win = doc.defaultView;
+            observer = new win.MutationObserver(scheduleSync);
+            observer.observe(doc.documentElement, {
+                subtree: true,
+                childList: true,
+                attributes: true,
+                attributeFilter: ['data-inspecting', 'data-phase', 'tabindex', 'style', 'data-visible', 'data-ac-film', 'disabled'],
+            });
+        }
+
+        requestAnimationFrame(() => requestAnimationFrame(() => {
+            if (getDoc() !== doc || !doc.documentElement) return;
+            frame.setAttribute('data-ready', '');
+            syncUI();
+        }));
+    }
+
+    frame.addEventListener('load', bindBook);
+
+    // ── 按钮同步与事件处理 ──────────────────────────────────────────────
+    function syncControls() {
+        for (const seg of document.querySelectorAll('.seg[data-key]')) {
+            const key = seg.dataset.key;
+            for (const btn of seg.querySelectorAll('button')) {
+                btn.setAttribute('aria-pressed', String(btn.dataset.val === state[key]));
+            }
+        }
+        const showHints = state.hints !== '0';
+        hintPill.hidden = !showHints;
+        btnHints.setAttribute('aria-pressed', String(showHints));
+    }
+
+    document.querySelector('.bar').addEventListener('click', (event) => {
+        const turnBtn = event.target.closest('.seg[data-turn] button');
+        if (turnBtn) {
+            try { getBook()?.turn(Number(turnBtn.dataset.dir)); } catch { /* 书册尚未就绪 */ }
+            return;
+        }
+
+        const segBtn = event.target.closest('.seg[data-key] button');
+        if (segBtn) {
+            const key = segBtn.parentNode.dataset.key;
+            const val = segBtn.dataset.val;
+            if (state[key] === val) return;
+            // 开关膜会改变四卡的窗口尺寸，先收起旧位置的检视层。
+            if (key === 'film' && findInspectOverlay(getDoc())) {
+                const book = getBook();
+                book?.goTo(book.index);
+            }
+
+            if (key === 'n') {
+                const pos = readCurrentAt();
+                if (pos != null) state.at = String(pos);
+            }
+            state[key] = val;
+            saveState();
+            syncControls();
+
+            if (key === 'album') applyAlbum();
+            else if (key === 'film') applyFilm();
+            else loadBook();
+            return;
+        }
+
+        const actBtn = event.target.closest('[data-act]');
+        if (!actBtn) return;
+        const act = actBtn.dataset.act;
+        const doc = getDoc();
+
+        if (act === 'hints') {
+            state.hints = state.hints === '0' ? '1' : '0';
+            saveState();
+            syncControls();
+            return;
+        }
+        if (!doc || !frame.hasAttribute('data-ready')) return;
+
+        if (act === 'extract') {
+            const card = findInspectCard(doc);
+            if (card) {
+                card.focus({ preventScroll: true });
+                card.dispatchEvent(new doc.defaultView.KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+            }
+        } else if (act === 'flip') {
+            doc.defaultView?.dispatchEvent(new doc.defaultView.KeyboardEvent('keydown', { key: 'f', bubbles: true, cancelable: true }));
+        } else if (act === 'close') {
+            const closeBtn = findCloseButton(doc);
+            if (closeBtn && !closeBtn.disabled) closeBtn.click();
+        }
+    });
+
+    // 若刚点击了顶栏按钮、焦点仍在父页面，按 F / Esc 仍可触发同源书册的翻面 / 插回
+    document.addEventListener('keydown', (event) => {
+        if (event.ctrlKey || event.metaKey || event.altKey) return;
+        if (event.target?.closest?.('input, select, textarea')) return;
+        const doc = getDoc();
+        if (!doc || !findInspectOverlay(doc)) return;
+
+        if (event.key === 'Escape') {
+            const closeBtn = findCloseButton(doc);
+            if (closeBtn && !closeBtn.disabled) {
+                event.preventDefault();
+                closeBtn.click();
+            }
+        } else if (event.key === 'f' || event.key === 'F') {
+            event.preventDefault();
+            doc.defaultView?.dispatchEvent(new doc.defaultView.KeyboardEvent('keydown', { key: 'f', bubbles: true, cancelable: true }));
+        }
+    });
+
+    syncControls();
+    loadBook();
+})();
+</script>
+</body>
+</html>

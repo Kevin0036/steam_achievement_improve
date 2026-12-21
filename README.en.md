@@ -179,13 +179,19 @@ Extends the album's visual style to everyday achievement views across the Steam 
 
 ![Game page and achievement details polish](docs/images/game-ach-polish.webp)
 
-- **Bottom-bar pixel pets (easter egg)**: two interactive pixel pets perched on the top edge of the library's bottom download bar with random idle animations, clicking, dragging and feeding. They auto-hide and sleep on Store/Profile pages and can be toggled off anytime in Settings.
+- **Bottom-bar pixel pets**. An orange crab, a purple cat and a white dragon live above the Library download bar. Click to play, press and hold to pet, right-click to feed or drag one onto a friend to stack them. They sleep on Store and Profile pages. You can turn them off in Settings.
+
+### Steam Replay
+
+In the Steam client, open Steam Replay 2026 to see the album's base game and DLC badges. Click 「一键截图并复制」 to expand the completed sets and copy a single PNG with their covers, badges, names and dates. If clipboard access fails, the plugin attempts to download the image.
 
 ### Print-ready export
 
 Exports achievement cards (front, back and foil layer), Favorites ticket stubs and badge stamps as 300 DPI print files with 3 mm bleed, ready to send to a printer. Find it under 「设置」 (Settings) → 「印刷素材」 (Print assets) in the top-right corner of the album.
 
 You don't have to export every card: click 「选择」 (Select) next to 「成就卡片」 (Achievement cards) to pick cards by year or by searching for a game name. File numbers still follow the numbering in the album.
+
+Check 「无边框背面」 (Borderless back) to fit the full cover to the 820 × 1120 px back, including the bleed. The front and foil layer stay unchanged. The standard border remains the default.
 
 ## Settings
 
@@ -202,7 +208,7 @@ Adjust these under 「设置」 in the top-right corner of the album, or in the 
 | 入册音效 (Card sound) | On | A soft sound when a new card drops into its slot. |
 | 徽章立体内线 (Badge inner bevel) | On | Subtle bevel line inside the star badge; turn off for a flatter fill. |
 | 读取完成日期 (Read completion dates) | On | When off, completion dates are not filled in for each card, and the card pack opens faster. |
-| 底部栏像素桌宠 (Bottom-bar pixel pets) | On | Two interactive pixel pets on the library bottom bar. |
+| 底部栏像素桌宠 (Bottom-bar pixel pets) | On | Three interactive pixel pets on the Library download bar. |
 | 手动填写 (Manual entry) | — | Fill in dates and playtime by hand in the card pack, and clear them with one click. |
 
 ## Notes

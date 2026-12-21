@@ -10,8 +10,8 @@
 
 import { PLUGIN_VERSION, PLUGIN_NAME } from './mode.js';
 import './styles.js';
-import { installLibraryWindowHook, refreshLibraryStyles } from './librarystyle.js';
-import { celebrateBottomBarPets } from './bottombarpets.js';
+import { installLibraryWindowHook, refreshLibraryStyles, disposeLibraryStyles } from './librarystyle.js';
+import { celebrateBottomBarPets, disposeBottomBarPets } from './bottombarpets.js';
 import { waitForGlobal } from '../../src/js/ac/env.js';
 import { buildPanel, buildPanelContent } from './panel.js';
 import { syncShowcaseCovers } from './showcasecovers.js';
@@ -19,8 +19,10 @@ import { maybeCheckOnOpen, openUpdateDialog } from './update.js';
 
 const GUARD = Symbol.for('ac.plugin.runtime');
 
-/* 越早注册越好：Steam 主窗口随时可能出现，钩子只能收到注册之后的窗口 */
-installLibraryWindowHook();
+const lifecycle = new AbortController();
+function listen(type, handler) {
+    window.addEventListener(type, handler, { signal: lifecycle.signal });
+}
 
 function log(...args) {
     try {
@@ -44,23 +46,35 @@ function signalFrontendReady() {
  * 前端定期重发 FRONT_END_LOADED，后端收到后重新注册钩子；回到 Steam 窗口时也补一次。
  * 频率刻意放低：这只是一次跨进程通知，不需要秒级。
  */
-const HEARTBEAT_MS = 60 * 1000;
-const FOCUS_MIN_GAP_MS = 15 * 1000;
+const HOOK_REPAIR_MS = 180000;
+const STYLE_REFRESH_MS = 60000;
 
 function startBackendHeartbeat() {
-    let last = Date.now();
-    const signal = () => {
-        last = Date.now();
-        signalFrontendReady();
-        // Steam UI 重载会丢掉注入的 <style>，每次心跳补一次库内信息条样式
-        refreshLibraryStyles();
-        // 卡册数据变了（新完成、换账号）时顺手把展柜封面列表也同步过去
-        syncShowcaseCovers();
+    let lastRepair = Date.now();
+    let lastRefresh = lastRepair;
+    const tick = (focus = false) => {
+        const now = Date.now();
+        if (now - lastRepair >= (focus ? 60000 : HOOK_REPAIR_MS)) {
+            lastRepair = now;
+            signalFrontendReady();
+        }
+        if (now - lastRefresh >= (focus ? 15000 : STYLE_REFRESH_MS)) {
+            lastRefresh = now;
+            refreshLibraryStyles();
+            syncShowcaseCovers();
+        }
     };
-    window.setInterval(signal, HEARTBEAT_MS);
-    window.addEventListener('focus', () => {
-        if (Date.now() - last >= FOCUS_MIN_GAP_MS) signal();
-    });
+    const timer = window.setInterval(tick, STYLE_REFRESH_MS);
+    listen('focus', () => tick(true));
+    lifecycle.signal.addEventListener('abort', () => window.clearInterval(timer), { once: true });
+}
+
+function dispose() {
+    if (window[GUARD] !== dispose) return;
+    delete window[GUARD];
+    lifecycle.abort();
+    disposeLibraryStyles();
+    disposeBottomBarPets();
 }
 
 function registerPanel(React) {
@@ -112,32 +126,35 @@ async function bootstrap() {
     syncShowcaseCovers();
 
     const React = await waitForGlobal('SP_REACT', { timeout: 20000 });
+    if (lifecycle.signal.aborted) return;
     if (!React) {
         log('SP_REACT 未出现，插件面板与设置入口不可用');
         return;
     }
 
     registerPanel(React);
-    window.addEventListener('ac:open-settings', openPluginSettings);
-    window.addEventListener('ac:settings-changed', () => {
+    listen('ac:open-settings', openPluginSettings);
+    listen('ac:settings-changed', () => {
         refreshLibraryStyles();
     });
-    window.addEventListener('ac:cardpack-opened', (event) => {
+    listen('ac:cardpack-opened', (event) => {
         maybeCheckOnOpen(event?.detail?.host ?? null);
         refreshLibraryStyles();
         syncShowcaseCovers();
         celebrateBottomBarPets();
     });
-    window.addEventListener('ac:sets-updated', (event) => {
-        refreshLibraryStyles(event?.detail?.allSets ?? null);
+    listen('ac:sets-updated', (event) => {
+        refreshLibraryStyles(event?.detail?.allSets ?? null, event?.detail?.scope);
     });
-    window.addEventListener('ac:update-open', (event) => {
+    listen('ac:update-open', (event) => {
         openUpdateDialog(event?.detail?.host ?? null);
     });
     log(`已启动 · v${PLUGIN_VERSION}`);
 }
 
 if (!window[GUARD]) {
-    window[GUARD] = true;
+    window[GUARD] = dispose;
+    listen('unload', dispose);
+    installLibraryWindowHook();
     bootstrap().catch((err) => log('初始化失败', err));
 }

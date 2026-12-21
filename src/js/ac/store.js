@@ -57,6 +57,9 @@ const RARE_REFRESH_AGE_MS = 30 * 24 * 60 * 60 * 1000;
 /** 每次打开卡包最多顺带刷新这么多条，不会某天一下子把整册重新请求一遍 */
 const RARE_REFRESH_PER_OPEN = 4;
 const DATE_FETCH_PER_OPEN = 80;
+const REVIEW_BUDGET_MS = 12000;
+const METADATA_LIMIT = 100;
+const METADATA_BUDGET_MS = 30000;
 const MISSING_COOLDOWN_MS = 7 * 24 * 60 * 60 * 1000;
 const ERROR_COOLDOWN_MS = 5 * 60 * 1000;
 /** 成就集合的成绩单多久重查一次：稀有数会漂移，按 30 天轮换（和全球完成率同一个期限） */
@@ -86,6 +89,12 @@ const listeners = new Set();
 const generation = new Generation();
 
 let state = initialState();
+let cardIndices = new Map();
+let artCursor = 0;
+
+function findCard(appid) {
+    return state.cards[cardIndices.get(appid)];
+}
 
 function initialState() {
     return {
@@ -160,6 +169,9 @@ function emit(changedAppids = null, reason = 'update') {
 }
 
 function setState(patch, changedAppids = null, reason = 'update') {
+    if (patch.cards && reason !== 'card-patched' && patch.cards !== state.cards) {
+        cardIndices = new Map(patch.cards.map((card, index) => [card.appid, index]));
+    }
     state = { ...state, ...patch };
     emit(changedAppids, reason);
 }
@@ -526,6 +538,7 @@ function settleIntro() {
     if (ready || appids.length === 0) return;
     const dated = new Set(state.cards.filter((c) => c.completedAt != null).map((c) => c.appid));
     if (state.dates.running && !appids.every((appid) => dated.has(appid) || settled.has(appid))) return;
+    clearTimeout(backfillToken?.timer);
     setState({ intro: { appids, ready: true } }, null, 'intro-ready');
 }
 
@@ -547,7 +560,7 @@ let completionReport = { checked: 0, rejected: [], unverified: [], sets: 0 };
  * 查不到时同一个指纹下的旧结论照用：接口失败不等于成绩变了（铁律 2）。
  * @returns {Promise<{sets:object|null, unavailable?:boolean, known?:boolean}>}
  */
-async function judgeSets(appid, progress, setsCache, { force = false } = {}) {
+async function judgeSets(appid, progress, setsCache, reserve, { force = false } = {}) {
     const sig = setSignature(progress);
     const cached = setsCache.get(appid);
     const age = Date.now() - (cached?.checkedAt ?? 0);
@@ -555,6 +568,7 @@ async function judgeSets(appid, progress, setsCache, { force = false } = {}) {
     if (cached && cached.sig === sig && age < maxAge) return { sets: cached.sets };
     if (!force && !cached && !suspectSets(progress)) return { sets: null };
 
+    if (!reserve(appid)) return { unavailable: true };
     const summary = summarizeSets(await data.requestAchievementSets(appid));
     if (!summary) {
         if (cached && cached.sig === sig) return { sets: cached.sets };
@@ -593,7 +607,18 @@ async function confirmCompletions(cards, isCurrent) {
     const fingerprint = data.getAccountFingerprint() ?? 'anon';
     const extras = cache.readExtras(fingerprint === 'anon' ? null : fingerprint);
     const setsCache = cache.readSets();
-    const setsBefore = JSON.stringify([...setsCache]);
+    const originalSets = new Map(setsCache);
+    const deadline = Date.now() + REVIEW_BUDGET_MS;
+    const requested = new Set();
+    const deferred = new Set();
+    const reserve = (appid) => {
+        if (Date.now() >= deadline || (!requested.has(appid) && requested.size >= DATE_FETCH_PER_OPEN)) {
+            deferred.add(appid);
+            return false;
+        }
+        requested.add(appid);
+        return true;
+    };
     const kept = [];
     const dates = new Map();
     /** 按成就集合判定的卡：日期 / 杯数以集合成绩单为准，覆盖旧的日期缓存 */
@@ -615,7 +640,16 @@ async function confirmCompletions(cards, isCurrent) {
         setDates.set(card.appid, setDateEntry(sets, setsCache.get(card.appid)?.checkedAt ?? Date.now()));
     };
 
-    for (const card of cards) {
+    // Rotate only the review order. Preserve the input order in the published snapshot.
+    const reviewCursor = cache.readReviewCursor();
+    const start = reviewCursor ? Math.max(0, cards.findIndex(card => card.appid === reviewCursor)) : 0;
+    const candidates = start ? [...cards.slice(start), ...cards.slice(0, start)] : cards;
+    let yieldedAt = 0;
+    for (const card of candidates) {
+        if (requested.size - yieldedAt >= 10) {
+            yieldedAt = requested.size;
+            await sleep(0);
+        }
         if (!isCurrent()) return null;
 
         // 手动收录时已经用完整列表确认过；Steam 已不提供这款游戏的进度
@@ -631,7 +665,7 @@ async function confirmCompletions(cards, isCurrent) {
         // 用了成就集合的游戏：完整个人列表里有 DLC 集合的成就，拿它复核会把本体全成就误判成没打满。
         // 改看集合成绩单（成就表里每个成就属于哪个集合），本体集合都完成就算。
         if (hasSetProgress(progress)) {
-            const verdict = await judgeSets(card.appid, progress, setsCache);
+            const verdict = await judgeSets(card.appid, progress, setsCache, reserve);
             if (!isCurrent()) return null;
             if (verdict.sets) {
                 settleBySets(card, verdict.sets);
@@ -653,7 +687,7 @@ async function confirmCompletions(cards, isCurrent) {
          */
         const rescueBySets = async () => {
             if (!hasSetProgress(progress)) return false;
-            const verdict = await judgeSets(card.appid, progress, setsCache, { force: true });
+            const verdict = await judgeSets(card.appid, progress, setsCache, reserve, { force: true });
             if (!isCurrent()) return null;
             if (verdict.sets) {
                 settleBySets(card, verdict.sets);
@@ -666,7 +700,7 @@ async function confirmCompletions(cards, isCurrent) {
 
         const key = `${fingerprint}:${card.appid}`;
         const memo = completionChecks.get(key);
-        if (memo && memo.claimed === card.total) {
+        if (memo && memo.claimed === card.total && memo.lastPlayed === card.lastPlayed) {
             if (memo.ok) kept.push(card);
             else {
                 const rescued = await rescueBySets();
@@ -676,16 +710,21 @@ async function confirmCompletions(cards, isCurrent) {
             continue;
         }
 
+        if (!reserve(card.appid)) {
+            unverified.push(card.appid);
+            kept.push(card);
+            continue;
+        }
         const result = await data.requestAchievements(card.appid);
         if (!isCurrent()) return null;
         let evidence = result.ok ? completionEvidence(result.data) : null;
-        if (!evidence) {
+        if (!evidence && Date.now() < deadline) {
             // 已移出家庭库的游戏可能查不到个人成就列表，服务端解锁记录仍然可用
             const user = await data.requestUserAchievements(card.appid);
             if (!isCurrent()) return null;
-            if (user) evidence = { total: user.total, achieved: user.achieved };
+            if (user) evidence = user;
         }
-        if (!evidence) evidence = await data.requestAchievementSummary(card.appid);
+        if (!evidence && Date.now() < deadline) evidence = await data.requestAchievementSummary(card.appid);
         if (!isCurrent()) return null;
 
         if (!evidence) {
@@ -697,7 +736,7 @@ async function confirmCompletions(cards, isCurrent) {
 
         checked += 1;
         const ok = confirmCompletion(progress ?? card, evidence);
-        completionChecks.set(key, { claimed: card.total, ok, evidence });
+        completionChecks.set(key, { claimed: card.total, lastPlayed: card.lastPlayed, ok, evidence });
         if (!ok) {
             const rescued = await rescueBySets();
             if (rescued === null) return null;
@@ -706,28 +745,32 @@ async function confirmCompletions(cards, isCurrent) {
         }
 
         kept.push(card);
-        if (result.ok) {
-            const completedAt = computeCompletedAt(result.data);
-            if (completedAt != null) {
-                dates.set(card.appid, {
-                    completedAt,
-                    rare: null,
-                    common: null,
-                    unrated: card.total,
-                    total: card.total,
-                    fetchedAt: 0,
-                });
-            }
+        const completedAt = evidence.completedAt ?? (result.ok ? computeCompletedAt(result.data) : null);
+        if (completedAt != null) {
+            dates.set(card.appid, {
+                completedAt,
+                rare: null,
+                common: null,
+                unrated: card.total,
+                total: card.total,
+                fetchedAt: 0,
+            });
         }
     }
 
-    if (JSON.stringify([...setsCache]) !== setsBefore) {
-        cache.writeSets(setsCache);
+    const nextCursor = deferred.values().next().value ?? null;
+    if (nextCursor !== reviewCursor) cache.writeReviewCursor(nextCursor);
+    if (start) {
+        const indices = new Map(cards.map((card, i) => [card.appid, i]));
+        kept.sort((a, b) => indices.get(a.appid) - indices.get(b.appid));
+    }
+    if ([...setsCache].some(([id, entry]) => entry !== originalSets.get(id))) {
+        cache.writeSets(setsCache, { immediate: true });
         try {
             const allSets = [...setsCache]
                 .filter(([, entry]) => entry?.sets?.allSets === true)
                 .map(([appid]) => appid);
-            globalThis.dispatchEvent?.(new CustomEvent('ac:sets-updated', { detail: { allSets } }));
+            globalThis.dispatchEvent?.(new CustomEvent('ac:sets-updated', { detail: { allSets, scope: data.getAccountFingerprint() } }));
         } catch {
             /* Node 测试环境没有 CustomEvent 时忽略 */
         }
@@ -751,13 +794,24 @@ async function confirmCompletions(cards, isCurrent) {
     } else if (checked > 0) {
         out.log(`全成就复核：${checked} 款候选全部确认`);
     }
-    return { cards: kept, dates, setDates, report: completionReport };
+    return {
+        cards: kept, dates, setDates, report: completionReport, deferred,
+        remaining: DATE_FETCH_PER_OPEN - requested.size,
+    };
 }
 
 /* ── 账号作用域与多账号合并 ─────────────────────────────────────────────── */
 
 /** 当前登录的 accountId；拿不到时多账号合并整体停用 */
 let currentAccountId = null;
+let activeScope;
+let loadSequence = 0;
+
+function accountGuard() {
+    const valid = generation.guard();
+    const scope = data.getAccountFingerprint();
+    return () => valid() && scope === data.getAccountFingerprint();
+}
 
 /**
  * 缓存键按账号隔离。页面在首次渲染（读页码）之前就要调用它，
@@ -765,15 +819,26 @@ let currentAccountId = null;
  */
 export function ensureAccountScope() {
     const fingerprint = data.getAccountFingerprint();
+    if (activeScope !== undefined && activeScope !== fingerprint) {
+        // Same document, new login: preserve subscribers, discard the old user's snapshot.
+        resetStore();
+        completionChecks.clear();
+        completionReport = { checked: 0, rejected: [], unverified: [], sets: 0 };
+        data.resetServiceProgress();
+        data.resetProgressBootstrap();
+    }
+    activeScope = fingerprint;
     cache.setAccountScope(fingerprint);
     return fingerprint;
 }
 
-async function resolveAccountId() {
+async function resolveAccountId(isCurrent = accountGuard()) {
     try {
         const owner = await data.getOwner();
+        if (!isCurrent()) return null;
         currentAccountId = owner?.accountId ?? null;
     } catch {
+        if (!isCurrent()) return null;
         currentAccountId = null;
     }
     // 登录信息可能比首次探测晚到：确认账号后重新落一次缓存作用域
@@ -879,7 +944,7 @@ export function removeAccountSource(id) {
 
 /** 设置面板的「刷新快照」；force=false 时沿用 10 分钟节流 */
 export async function refreshAccountSources({ force = false } = {}) {
-    const isCurrent = generation.guard();
+    const isCurrent = accountGuard();
     if (currentAccountId == null) return { ok: false, reason: 'no-account', fetched: 0, failed: 0 };
     const result = await accounts.refreshAll({
         currentAccountId,
@@ -895,7 +960,18 @@ export async function refreshAccountSources({ force = false } = {}) {
 
 /* ── 加载 ───────────────────────────────────────────────────────────────── */
 
-let syncing = false;
+function showReviewSnapshot(assembled) {
+    if (state.cards.length || !assembled.cards.length) return;
+    const own = applyManualTimes(applyManualDates(assembled.cards));
+    const cards = mergedCards(own);
+    setState({
+        phase: 'ready', cards, syncing: true, fromCache: true,
+        summary: summarize(cards, data.listLibraryApps().length),
+        sortKeys: availableSortKeys(cards),
+        intro: { appids: detectFresh(own, [], false), ready: false },
+        upgrade: { changes: [] },
+    }, null, 'review-pending');
+}
 
 /**
  * @param {{ silent?: boolean }} [options]
@@ -903,11 +979,14 @@ let syncing = false;
  */
 export async function load({ silent = false } = {}) {
     stopCachedMetadata();
+    stopDateBackfill();
     ensureAccountScope();
-    const isCurrent = generation.guard();
-    const accountId = await resolveAccountId();
+    if (state.dates.running) state = { ...state, dates: { ...state.dates, running: false } };
+    const seq = ++loadSequence;
+    const valid = accountGuard();
+    const isCurrent = () => seq === loadSequence && valid();
+    const accountId = await resolveAccountId(isCurrent);
     if (!isCurrent()) return;
-    syncing = true;
     manualDates = cache.readManualDates();
     manualTimes = cache.readManualTimes();
     const hiddenList = [...syncHiddenFromCache()].sort((a, b) => a - b);
@@ -922,7 +1001,7 @@ export async function load({ silent = false } = {}) {
 
     // 1) 先上本地派生缓存，让首屏立刻有东西（同时用 appStore 实时校准本地自定义封面，老游戏换图立刻生效）
     if (!silent) {
-        const cached = cache.readState();
+        const cached = previous;
         if (cached && cached.cards.length > 0) {
             const ownCards = applyLiveCustomArt(applyManualTimes(applyManualDates(cached.cards)));
             const cachedCards = mergedCards(ownCards);
@@ -968,21 +1047,19 @@ export async function load({ silent = false } = {}) {
             ...cache.readExtras(data.getAccountFingerprint()).keys(),
         ]);
         // 服务端进度是 Steam 自己算「完美游戏」的口径，先把本地缓存缺口补齐
+        showReviewSnapshot(assembled);
         const remote = await data.ensureServiceProgress({ retainedAppids });
         if (!isCurrent()) return;
-        const remoteOk = remote?.ok === true && (remote?.count ?? 0) > 0;
-        if ((remote?.added?.length ?? 0) > 0) assembled = assemble();
-
-        if (remoteOk) {
-            toppedUp = new Set(remote.added ?? []);
-        } else {
-            // 服务端接口不可用（离线 / 旧客户端）才退回本地缓存补齐
-            const result = await data.ensureProgressCache({ retainedAppids });
+        if (remote.stale) return;
+        toppedUp = new Set(remote.added ?? []);
+        if (remote.changed?.length) assembled = assemble();
+        if (remote.pending?.length || !remote.count) {
+            // A completely empty service response can also mean the API isn't ready yet.
+            const pending = remote.pending?.length ? remote.pending : null;
+            const result = await data.ensureProgressCache({ retainedAppids, pending });
             if (!isCurrent()) return;
-            toppedUp = new Set(result?.toppedUp ?? result?.attempted ?? []);
-            if (assembled.status !== 'ready' || (result?.added?.length ?? 0) > 0) {
-                assembled = assemble();
-            }
+            for (const id of result.toppedUp) toppedUp.add(id);
+            if (assembled.status !== 'ready' || result.added.length) assembled = assemble();
         }
     } catch (err) {
         if (!isCurrent()) return;
@@ -1020,6 +1097,7 @@ export async function load({ silent = false } = {}) {
     }
 
     // 全成就复核：服务端返回的残缺 schema 不能单独作为入册依据
+    showReviewSnapshot(assembled);
     const validation = await confirmCompletions(assembled.cards, isCurrent);
     if (!validation || !isCurrent()) return;
     assembled = { ...assembled, cards: validation.cards };
@@ -1029,13 +1107,16 @@ export async function load({ silent = false } = {}) {
     //    （不从本地缓存里拿 —— 缓存不能覆盖客户端，铁律 3）
     const dates = cache.readDates();
     for (const [appid, entry] of validation.dates) {
-        if (!dates.has(appid)) dates.set(appid, entry);
+        const known = dates.get(appid);
+        // 同样的总数也可能有新的解锁记录。保留奖杯缓存，防止不完整的列表把日期推回去。
+        dates.set(appid, known?.total === entry.total
+            ? { ...known, completedAt: Math.max(known.completedAt ?? 0, entry.completedAt) }
+            : entry);
+        clearFailure('date', appid);
     }
     // 按成就集合判定的卡：日期和杯数来自集合成绩单（只算本体 / 本体 + DLC），盖掉按整张成就表算的旧值
-    if (validation.setDates.size > 0) {
-        for (const [appid, entry] of validation.setDates) dates.set(appid, entry);
-        cache.writeDates(dates);
-    }
+    for (const [appid, entry] of validation.setDates) dates.set(appid, entry);
+    if (validation.dates.size || validation.setDates.size) cache.writeDates(dates);
     // 手动日期 / 时长放在成就接口之后合并：用户填的就是最终值，接口后来取到了也以手动为准
     const cards = applyManualTimes(
         applyManualDates(
@@ -1076,7 +1157,9 @@ export async function load({ silent = false } = {}) {
         }
         if (changed) cache.writeShelved(shelved);
     }
-    const detected = detectFresh(cards, assembled.incomplete).filter((appid) => !toppedUp.has(appid));
+    const unverified = new Set(validation.report.unverified);
+    const detected = detectFresh(cards, assembled.incomplete)
+        .filter((appid) => !toppedUp.has(appid) && !unverified.has(appid));
     // 完成日期早于你上次看册子的「新卡」，其实是以前就打完、这次才露面的（之前被误判没收进来，
     // 或者换了判定口径）：和补缓存浮出来的老游戏一样，直接记为已入册，不播入册动画
     const resurfaced = resurfacedCards(cards, detected, lastSeenAt);
@@ -1089,7 +1172,7 @@ export async function load({ silent = false } = {}) {
     const fresh = detected.filter((appid) => !resurfaced.includes(appid));
     if (fresh.length > 0) out.log(`新收录 ${fresh.length} 款：${fresh.join(', ')}`);
     // 这次才收进册子的卡（新收录和以前就打完的）直接以现在的徽章入册，不再翻新一次
-    const upgrades = detectUpgrades(cards, detected, previousCards);
+    const upgrades = detectUpgrades(cards.filter(c => !unverified.has(c.appid)), detected, previousCards);
     if (upgrades.length > 0) out.log(`徽章翻新 ${upgrades.length} 款：${upgrades.map((change) => change.appid).join(', ')}`);
 
     setState(
@@ -1123,7 +1206,7 @@ export async function load({ silent = false } = {}) {
     startCachedMetadata(cards, dates, isCurrent);
 
     // 5) 后台串行补完成日期；绝不再从个人成就接口取全球完成率。
-    startDateBackfill(cards, dates, fresh, isCurrent);
+    startDateBackfill(cards, dates, fresh, isCurrent, validation.remaining, validation.deferred);
 }
 
 /** appInfoStore 查到的游戏名（只在内存里，本次会话有效） */
@@ -1134,6 +1217,13 @@ let metadataController = null;
 function stopCachedMetadata() {
     metadataController?.abort();
     metadataController = null;
+}
+
+function sameArt(before, after) {
+    return Object.keys(after).every(key => {
+        const urls = before?.[key];
+        return urls?.length === after[key].length && after[key].every((url, i) => url === urls[i]);
+    });
 }
 
 function startCachedMetadata(cards, dates, isCurrent) {
@@ -1152,11 +1242,13 @@ function startCachedMetadata(cards, dates, isCurrent) {
             && Date.now() - (dates.get(c.appid)?.fetchedAt ?? 0) > RARE_REFRESH_AGE_MS)
             .sort((a, b) => (dates.get(a.appid)?.fetchedAt ?? 0) - (dates.get(b.appid)?.fetchedAt ?? 0));
         const missing = eligible.filter((c) => c.rare == null || c.common == null || c.unrated !== 0);
-        for (const card of [...missing, ...aging.slice(0, RARE_REFRESH_PER_OPEN)]) {
+        const deadline = Date.now() + METADATA_BUDGET_MS;
+        for (const card of [...missing, ...aging.slice(0, RARE_REFRESH_PER_OPEN)].slice(0, METADATA_LIMIT)) {
             if (!active()) return;
+            if (Date.now() >= deadline) break;
             const result = await data.requestGlobalAchievements(card.appid, { signal, expectedTotal: card.total });
             if (!active()) return;
-            const current = state.cards.find((c) => c.appid === card.appid);
+            const current = findCard(card.appid);
             const rarity = computeRarityCounts(result, current?.total);
             if (!current) continue;
             if (!rarity || rarity.unrated === current.total) {
@@ -1190,10 +1282,21 @@ function startCachedMetadata(cards, dates, isCurrent) {
     })().catch((err) => warn('读取全球完成率失败', err));
 
     (async () => {
-        for (const card of cards) {
+        const deadline = Date.now() + METADATA_BUDGET_MS;
+        let requests = 0;
+        const start = artCursor;
+        for (let i = 0; i < cards.length; i++) {
             if (!active()) return;
+            if (Date.now() >= deadline || requests >= METADATA_LIMIT) break;
+            const card = cards[(start + i) % cards.length];
+            artCursor = (start + i + 1) % cards.length;
+            if (i && i % 50 === 0) {
+                await sleep(0);
+                if (!active()) return;
+            }
             const existing = data.getLibraryAssets(card.appid);
             if (!existing && cooling('art', card)) continue;
+            if (!existing) requests++;
             const assets = existing ?? await data.requestLibraryAssets(card.appid, { signal });
             if (!active()) return;
             if (!assets) {
@@ -1203,8 +1306,8 @@ function startCachedMetadata(cards, dates, isCurrent) {
             clearFailure('art', card.appid);
             const overview = data.getOverview(card.appid);
             const art = buildArt(card.appid, overview, assets, data.getCustomArt(overview));
-            const current = state.cards.find((c) => c.appid === card.appid);
-            if (current && JSON.stringify(current.art) !== JSON.stringify(art)) patchCard(card.appid, { art });
+            const current = findCard(card.appid);
+            if (current && !sameArt(current.art, art)) patchCard(card.appid, { art });
         }
         if (active()) {
             cache.writeState(state.cards);
@@ -1220,8 +1323,8 @@ function fillMissingNames(cards, isCurrent) {
 
     data.resolveAppNames(missing)
         .then((names) => {
-            for (const [appid, name] of names) resolvedNames.set(appid, name);
             if (!isCurrent() || names.size === 0) return;
+            for (const [appid, name] of names) resolvedNames.set(appid, name);
             for (const [appid, name] of names) patchCard(appid, { name, nameMissing: false });
             cache.writeState(state.cards);
             out.log(`补上了 ${names.size} 个游戏名`);
@@ -1231,7 +1334,7 @@ function fillMissingNames(cards, isCurrent) {
 
 /** 手动刷新：递增 generation，丢弃所有在途结果 */
 export async function refresh() {
-    generation.bump();
+    invalidateWork();
     data.resetInFlight();
     data.resetProgressBootstrap();
     data.resetServiceProgress();
@@ -1253,6 +1356,7 @@ const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 function stopDateBackfill() {
     if (backfillToken) {
+        clearTimeout(backfillToken.timer);
         backfillToken.cancelled = true;
         backfillToken = null;
     }
@@ -1265,7 +1369,7 @@ function stopDateBackfill() {
  *      册子最前面几页最先补齐；
  * 完成日期本身不会过期，所以平时打开卡包几乎不发请求。
  */
-function planDateRequests(cards, known, fresh) {
+function planDateRequests(cards, known, fresh, limit, deferred) {
     const first = [];
     const missing = [];
     for (const card of cards) {
@@ -1274,14 +1378,14 @@ function planDateRequests(cards, known, fresh) {
         // 按成就集合判定的卡：日期是本体集合打满的时间，来自集合成绩单；
         // 个人成就列表里混着 DLC 集合的解锁时间，拿它算会把日期算到 DLC 上
         if (card.sets) continue;
-        if (cooling('date', card)) continue;
+        if (deferred.has(card.appid) || cooling('date', card)) continue;
         const entry = known.get(card.appid);
         if (!entry || entry.total !== card.total || entry.completedAt == null) {
             (fresh.has(card.appid) ? first : missing).push(card);
         }
     }
     missing.sort((a, b) => (b.lastPlayed ?? 0) - (a.lastPlayed ?? 0));
-    return [...first, ...missing].slice(0, DATE_FETCH_PER_OPEN).map((c) => c.appid);
+    return [...first, ...missing].slice(0, limit).map((c) => c.appid);
 }
 
 /** 这一轮根本不会去取日期（设置里关了，或者客户端没有成就接口）：没有日期的卡只能靠手动补 */
@@ -1291,7 +1395,7 @@ function markUndatedUnavailable(cards) {
     }
 }
 
-function startDateBackfill(cards, known, fresh = [], isCurrent = () => true) {
+function startDateBackfill(cards, known, fresh, isCurrent, limit, deferred) {
     stopDateBackfill();
     settled.clear();
     dateUnavailable.clear();
@@ -1319,7 +1423,9 @@ function startDateBackfill(cards, known, fresh = [], isCurrent = () => true) {
     }
 
     const freshSet = new Set(fresh);
-    const targets = planDateRequests(cards, known, freshSet);
+    const targets = planDateRequests(cards, known, freshSet, limit, deferred);
+    const queued = new Set(targets);
+    for (const id of freshSet) if (!queued.has(id)) settled.add(id);
 
     if (targets.length === 0) {
         setState({ dates: { ...state.dates, running: false, total: 0, done: 0, ok: state.summary.datedCount } });
@@ -1329,10 +1435,19 @@ function startDateBackfill(cards, known, fresh = [], isCurrent = () => true) {
 
     const token = { cancelled: false };
     backfillToken = token;
+    if (targets.some(id => freshSet.has(id))) {
+        // An offline date lookup must not hold an otherwise verified card indefinitely.
+        token.timer = setTimeout(() => {
+            if (token.cancelled || !isCurrent() || state.intro.ready) return;
+            for (const id of freshSet) settled.add(id);
+            settleIntro();
+        }, 8500);
+    }
 
     const dates = known;
     const attempts = new Map();
     const queue = targets.map((appid) => ({ appid, notBefore: 0 }));
+    let retriesLeft = limit - targets.length;
     let done = 0;
     let ok = 0;
     let failed = 0;
@@ -1371,7 +1486,7 @@ function startDateBackfill(cards, known, fresh = [], isCurrent = () => true) {
             const result = await data.requestAchievements(appid);
             if (token.cancelled || !isCurrent()) return;
 
-            const card = state.cards.find((c) => c.appid === appid);
+            const card = findCard(appid);
             if (result.ok) {
                 const completedAt = computeCompletedAt(result.data);
                 if (completedAt != null && card) {
@@ -1393,7 +1508,8 @@ function startDateBackfill(cards, known, fresh = [], isCurrent = () => true) {
                     if (card) recordFailure('date', card, 'no-unlock-time');
                     finish(appid, card?.completedAt != null);
                 }
-            } else if (result.reason !== 'api-unavailable' && attempts.get(appid) < MAX_ATTEMPTS) {
+            } else if (retriesLeft > 0 && result.reason !== 'api-unavailable' && attempts.get(appid) < MAX_ATTEMPTS) {
+                retriesLeft -= 1;
                 // 隔一会儿再试一次：新收录的插到最前面（入册动画在等它），其余的排到最后
                 const retry = { appid, notBefore: Date.now() + DATE_RETRY_DELAY_MS };
                 if (freshSet.has(appid)) queue.unshift(retry);
@@ -1426,24 +1542,32 @@ function startDateBackfill(cards, known, fresh = [], isCurrent = () => true) {
         );
         settleIntro();
         out.log(`完成日期补全结束：取得 ${ok}，未取得 ${failed}`);
-    })().catch((err) => warn('完成日期补全流程异常', err));
+    })().catch((err) => {
+        if (!isCurrent() || token.cancelled) return;
+        warn('完成日期补全流程异常', err);
+        setState({ dates: { ...state.dates, running: false } }, null, 'dates-stopped');
+        settleIntro();
+    }).finally(() => {
+        clearTimeout(token.timer);
+        if (backfillToken === token) backfillToken = null;
+    });
 }
 
 /** 只替换一张卡，避免整表重渲染 */
 function patchCard(appid, patch, extra = null) {
-    const index = state.cards.findIndex((c) => c.appid === appid);
-    if (index < 0) return;
+    const index = cardIndices.get(appid);
+    if (index == null) return;
 
     const cards = state.cards.slice();
     cards[index] = { ...cards[index], ...patch };
 
-    const datedCount = cards.filter((c) => c.completedAt != null).length;
-
+    const delta = Number(cards[index].completedAt != null) - Number(state.cards[index].completedAt != null);
+    const datedCount = state.summary.datedCount + delta;
     setState(
         {
             cards,
-            summary: { ...state.summary, datedCount },
-            sortKeys: availableSortKeys(cards),
+            summary: delta ? { ...state.summary, datedCount } : state.summary,
+            sortKeys: delta ? availableSortKeys(cards) : state.sortKeys,
             ...(extra ?? {}),
         },
         [appid],
@@ -1456,7 +1580,7 @@ function patchCard(appid, patch, extra = null) {
 /** @param {number} completedAt 秒级时间戳 */
 export function setManualDate(appid, completedAt) {
     if (!Number.isFinite(appid) || !Number.isFinite(completedAt) || completedAt <= 0) return false;
-    const card = state.cards.find((c) => c.appid === appid);
+    const card = findCard(appid);
     if (!card || card.source === 'external') return false;
 
     manualDates.set(appid, completedAt);
@@ -1482,7 +1606,7 @@ function cachedDateState(card, known) {
  */
 export function clearManualDate(appid) {
     if (!manualDates.has(appid)) return false;
-    const card = state.cards.find((c) => c.appid === appid);
+    const card = findCard(appid);
     if (card?.source === 'external') return false;
     manualDates.delete(appid);
     cache.writeManualDates(manualDates);
@@ -1503,7 +1627,7 @@ export function clearManualDate(appid) {
 /** @param {number} minutes 手动填的完成时长 */
 export function setManualTime(appid, minutes) {
     if (!Number.isFinite(appid) || !Number.isFinite(minutes) || minutes <= 0) return false;
-    const card = state.cards.find((c) => c.appid === appid);
+    const card = findCard(appid);
     if (!card || card.source === 'external') return false;
 
     const rounded = Math.max(1, Math.round(minutes));
@@ -1519,7 +1643,7 @@ export function setManualTime(appid, minutes) {
 /** 撤销手动时长：接口里有概览就用接口值，没有就回到「没有时长」 */
 export function clearManualTime(appid) {
     if (!manualTimes.has(appid)) return false;
-    const card = state.cards.find((c) => c.appid === appid);
+    const card = findCard(appid);
     if (card?.source === 'external') return false;
     manualTimes.delete(appid);
     cache.writeManualTimes(manualTimes);
@@ -1610,10 +1734,12 @@ function setScanState(patch) {
  * 收齐三份证据，判断一款库外游戏是否真的全成就。
  * 完整个人列表 → 官方成就表 → 服务端进度 / 个人解锁记录，逐级降级。
  */
-async function inspectExtraGame(appid) {
+async function inspectExtraGame(appid, isCurrent) {
     const personalResult = await data.requestAchievements(appid);
+    if (!isCurrent()) return {};
     const personal = personalResult.ok ? completionEvidence(personalResult.data) : null;
     const global = await data.requestGlobalAchievements(appid);
+    if (!isCurrent()) return {};
     const officialTotal = Array.isArray(global?.rgAchievements) && global.rgAchievements.length > 0
         ? global.rgAchievements.length
         : null;
@@ -1624,6 +1750,7 @@ async function inspectExtraGame(appid) {
 
     if (evidence.status !== 'complete') {
         service = await data.requestServiceProgress(appid);
+        if (!isCurrent()) return {};
         evidence = verifyExtraCompletion({ personal, officialTotal, service });
 
         // 服务端看到的总数比官方 schema 少，可能只是残缺进度（3/45 报成 3/3）；
@@ -1650,10 +1777,11 @@ async function inspectExtraGame(appid) {
 }
 
 /** 复核通过后写入缓存；不负责刷新界面 */
-async function persistExtraGame(appid, evidence, completedAt) {
+async function persistExtraGame(appid, evidence, completedAt, isCurrent) {
     const owner = data.getAccountFingerprint();
     if (!owner) return null;
     const names = await data.resolveAppNames([appid]);
+    if (!isCurrent()) return null;
     const name = names.get(appid) ?? null;
 
     const extras = cache.readExtras(owner);
@@ -1668,8 +1796,8 @@ async function persistExtraGame(appid, evidence, completedAt) {
     if (completedAt != null) {
         const dates = cache.readDates();
         const known = dates.get(appid);
-        if (!known || known.total !== evidence.total) {
-            dates.set(appid, {
+        if (!known || known.total !== evidence.total || known.completedAt == null) {
+            dates.set(appid, known?.total === evidence.total ? { ...known, completedAt } : {
                 completedAt,
                 rare: null,
                 common: null,
@@ -1719,8 +1847,9 @@ const noopScan = { running: false };
  * 完整个人列表复核。宁可漏收录，也不把没打完的游戏收进来。
  */
 export async function scanOutsideGames() {
+    ensureAccountScope();
     if (state.extraScan.running) return state.extraScan;
-    const isCurrent = generation.guard();
+    const isCurrent = accountGuard();
     setScanState({
         running: true,
         finished: false,
@@ -1732,10 +1861,7 @@ export async function scanOutsideGames() {
         unavailable: [],
     });
     // 刷新 / 换账号会让 generation 失效；别把 running 留在 true 卡死下一次扫描
-    const stale = () => {
-        setScanState({ running: false, finished: false });
-        return noopScan;
-    };
+    const stale = () => noopScan;
 
     try {
         const played = await data.requestPlayedApps();
@@ -1805,10 +1931,11 @@ export async function scanOutsideGames() {
         for (const candidate of verifyQueue) {
             if (!isCurrent()) return stale();
             if (Date.now() - startedAt > EXTRA_VERIFY_BUDGET_MS) break;
-            const { evidence, completedAt } = await inspectExtraGame(candidate.appid);
+            const { evidence, completedAt } = await inspectExtraGame(candidate.appid, isCurrent);
             if (!isCurrent()) return stale();
             if (evidence.status === 'complete') {
-                const saved = await persistExtraGame(candidate.appid, evidence, completedAt);
+                const saved = await persistExtraGame(candidate.appid, evidence, completedAt, isCurrent);
+                if (!isCurrent()) return stale();
                 if (saved) added.push(saved);
             } else if (evidence.status === 'incomplete') {
                 rejectedTotal += 1;
@@ -1829,6 +1956,7 @@ export async function scanOutsideGames() {
         }
 
         if (added.length > 0) await load({ silent: true });
+        if (!isCurrent()) return stale();
         setScanState({ running: false, finished: true });
         const skipped = verifyQueue.length - done;
         out.log(
@@ -1839,6 +1967,7 @@ export async function scanOutsideGames() {
         );
         return { ok: true, scanned: candidates.length, verified: done, added, rejected, unavailable };
     } catch (err) {
+        if (!isCurrent()) return stale();
         warn('扫描库外游戏失败', err);
         setScanState({ running: false });
         return { ok: false, reason: 'error', added: [] };
@@ -1852,9 +1981,11 @@ let ownerLoaded = false;
 /** 取当前账号的昵称/头像（拿不到就算了，卡面会只显示完成日期） */
 export async function loadOwner() {
     if (ownerLoaded || state.owner) return;
+    const isCurrent = accountGuard();
     ownerLoaded = true;
     try {
         const owner = await data.getOwner();
+        if (!isCurrent()) return;
         if (owner?.accountId != null) {
             currentAccountId = owner.accountId;
             ensureAccountScope();
@@ -1892,8 +2023,14 @@ export function setDatesEnabled(enabled) {
  * 但必须停掉后台的日期补全循环，并让所有在途结果作废 ——
  * 这是需求文档「不遗留持续运行的定时器」的落地。
  */
-export function pause() {
+function invalidateWork() {
     generation.bump();
+    if (!state.owner) ownerLoaded = false;
+    if (state.extraScan.running) setScanState({ running: false, finished: false });
+}
+
+export function pause() {
+    invalidateWork();
     stopCachedMetadata();
     stopDateBackfill();
     data.resetInFlight();
@@ -1904,6 +2041,13 @@ export function pause() {
 }
 
 export function dispose() {
+    resetStore();
+    listeners.clear();
+}
+
+function resetStore() {
+    artCursor = 0;
+    cardIndices.clear();
     cache.flushWrites();
     resolvedNames.clear();
     manualDates = new Map();
@@ -1919,7 +2063,6 @@ export function dispose() {
     stopCachedMetadata();
     stopDateBackfill();
     data.resetInFlight();
-    listeners.clear();
     state = initialState();
 }
 

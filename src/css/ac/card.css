@@ -11,10 +11,6 @@
 .ac-card {
     --rx: 0deg;
     --ry: 0deg;
-    --px: 0.5;
-    --py: 0.5;
-    --mx: 50%;
-    --my: 50%;
     --lift: 1;
     --card-r: 5.6cqw;
 
@@ -39,7 +35,8 @@
     transition: transform 0.6s var(--ac-ease-out);
 }
 
-.ac-leaf[data-visible] .ac-card__tilt,
+/* 提层只给正在交互的那一张（悬停 / 键盘焦点 / 长按），静止的卡不常驻合成层；
+   页面上同时可见的卡很多，每张常驻一层会白白增加整页的合成层数。 */
 .ac-card[data-hover] .ac-card__tilt,
 .ac-card:focus-visible .ac-card__tilt,
 .ac-card[data-cover-press] .ac-card__tilt {
@@ -54,50 +51,95 @@
     transition: transform 0.14s ease-out;
 }
 
-/* 卡片落在卡槽里的投影：悬停时卡片「拿起来」，投影变远变虚，并向倾斜的反方向偏 */
+/* 固定光源，抬高时投影向右下延伸。双层一次性光栅化 box-shadow 交叉淡入，零滤镜重绘，仅合成位移与透明度。 */
 .ac-card__shadow {
     position: absolute;
     inset: 3% 5% 1%;
+    pointer-events: none;
     border-radius: var(--card-r);
-    background: rgba(0, 0, 0, 0.6);
-    filter: blur(1.4cqw);
-    transform: translate(0, 1cqw);
-    opacity: 0.55;
-    transition:
-        transform 0.6s var(--ac-ease-out),
-        filter 0.6s var(--ac-ease-out),
-        opacity 0.6s var(--ac-ease-out);
+    transform: translate(calc(var(--ac-shadow-x, .402) * 1cqw), calc(var(--ac-shadow-y, .574) * 1cqw));
+    transition: transform 0.6s var(--ac-ease-out);
 }
+
+.ac-card__shadow::before,
+.ac-card__shadow::after {
+    content: "";
+    position: absolute;
+    border-radius: inherit;
+    background: #000;
+    transition: opacity 0.3s var(--ac-ease-out);
+}
+
+.ac-card__shadow::before {
+    inset: 3%;
+    opacity: 0.36;
+    box-shadow: 0 0 2.6cqw 0.2cqw #000;
+}
+.ac-card__shadow::after {
+    inset: 5%;
+    opacity: 0;
+    box-shadow: 0 0 8.5cqw 0.4cqw #000;
+}
+.ac-card[data-hover] .ac-card__shadow::before { opacity: 0.08; }
+.ac-card[data-hover] .ac-card__shadow::after { opacity: 0.42; }
 
 .ac-card[data-hover] .ac-card__shadow {
-    filter: blur(4.5cqw);
-    opacity: 0.75;
-    transform: translate(calc((0.5 - var(--px)) * 7cqw), calc((0.5 - var(--py)) * 6cqw + 5.5cqw)) scale(0.96);
-    transition-duration: 0.14s;
+    transform: translate(
+        calc((var(--ac-shadow-x, .402) - sin(var(--ry))) * 7cqw),
+        calc((var(--ac-shadow-y, .574) + sin(var(--rx))) * 7cqw)
+    ) scale(.97);
+    transition-duration: 0.26s;
 }
 
-/* 跟随指针的反光：一个柔和的光斑 + 一条斜向流光 */
+/* 镜面反射随法线反向扫过卡片。::before 提供宽泛光（overlay），::after 提供紧凑高光核（screen，亮封面也可见）。
+   强度按「不破坏文字和画面可读性」收：光核 .08（6%×4.5%）、宽光 .16、斜光带峰值 .07（宽 10%）；
+   不动混合方式（换成 normal 会发塑）和 z-index（落到内容下面就看不见了）。
+   若真机仍嫌亮，整体再乘 0.85：光核 .07、宽光 .14，不必改结构。 */
 .ac-card__glare {
     position: absolute;
     inset: 0;
+    overflow: hidden;
     z-index: 5;
     border-radius: inherit;
     pointer-events: none;
-    opacity: 0;
-    background:
-        radial-gradient(circle at var(--mx) var(--my), rgba(255, 255, 255, 0.32), rgba(255, 255, 255, 0.06) 30%, transparent 58%),
-        linear-gradient(
-            115deg,
-            transparent calc(var(--px) * 60% + 8%),
-            rgba(255, 255, 255, 0.16) calc(var(--px) * 60% + 18%),
-            transparent calc(var(--px) * 60% + 30%)
-        );
-    mix-blend-mode: overlay;
-    transition: opacity 0.4s ease;
 }
 
-.ac-card[data-hover] .ac-card__glare {
+.ac-card__glare::before,
+.ac-card__glare::after {
+    content: "";
+    position: absolute;
+    inset: -45%;
+    opacity: 0;
+    transform: translate(
+        calc(-8% * var(--ac-shadow-x, .402) - 75% * sin(var(--ry, 0deg))),
+        calc(-8% * var(--ac-shadow-y, .574) + 85% * sin(var(--rx, 0deg)))
+    );
+    transition: transform .14s ease-out, opacity 0.36s ease;
+}
+
+.ac-card__glare::before {
+    mix-blend-mode: overlay;
+    background:
+        radial-gradient(ellipse 30% 22%, rgba(255,255,255,.16), rgba(255,255,255,.03) 48%, transparent),
+        linear-gradient(calc(var(--ac-light-az, 215deg) - 100deg), transparent 44%, rgba(255,255,255,.07) 49%, transparent 54%);
+}
+
+.ac-card__glare::after {
+    mix-blend-mode: screen;
+    background:
+        radial-gradient(ellipse 6% 4.5%, rgba(255,255,255,.08), rgba(255,255,255,.02) 55%, transparent);
+}
+
+.ac-card[data-hover] .ac-card__glare::before,
+.ac-card[data-hover] .ac-card__glare::after {
     opacity: 1;
+}
+
+/* 开膜时，窗口里的卡上面已经盖着一层有反光带的膜：卡面高光再乘 0.7，避免双重反光。
+   只管膜下面的卡（.ac-slot > .ac-card）；膜关掉（data-ac-film="off"）时回到上面的强度。 */
+:root:not([data-ac-film="off"]) .ac-slot > .ac-card[data-hover] .ac-card__glare::before,
+:root:not([data-ac-film="off"]) .ac-slot > .ac-card[data-hover] .ac-card__glare::after {
+    opacity: 0.7;
 }
 
 .ac-card:focus-visible .ac-card__tilt {
@@ -115,9 +157,9 @@
     padding: 2.3cqw;
     border-radius: var(--card-r);
     background: var(--ac-rainbow);
-    /* 边框颜色随指针缓慢流动，像实体卡的镭射边 */
+    /* 镭射边与卡面共用相同的反射方向。 */
     background-size: 170% 170%;
-    background-position: calc(var(--px) * 100%) calc(var(--py) * 100%);
+    background-position: calc(50% + 160% * sin(var(--ry, 0deg))) calc(50% - 190% * sin(var(--rx, 0deg)));
     box-shadow:
         inset 0 0 0 0.25cqw rgba(255, 255, 255, 0.35),
         0 0 0 0.2cqw rgba(0, 0, 0, 0.25);
@@ -582,7 +624,7 @@
     display: none;
 }
 
-/* 覆膜质感：左上一层淡淡的高光 + 内描边 */
+/* 覆膜质感：左上一层淡淡的高光 + 内描边；悬停倾斜时压暗，避免与动态固定灯高光叠成两处光源 */
 .ac-cb__gloss {
     position: absolute;
     inset: 0;
@@ -592,6 +634,11 @@
         linear-gradient(150deg, rgba(255, 255, 255, 0.16) 0%, rgba(255, 255, 255, 0) 34%),
         linear-gradient(0deg, rgba(0, 0, 0, 0.16) 0%, rgba(0, 0, 0, 0) 26%);
     box-shadow: inset 0 0 0 0.3cqw rgba(0, 0, 0, 0.3);
+    transition: opacity 0.28s var(--ac-ease-out);
+}
+
+.ac-card[data-hover] .ac-cb__gloss {
+    opacity: 0.28;
 }
 
 /* ── 长按右键：进入封面取景的进度提示 ──────────────────────────────────── */
@@ -623,6 +670,12 @@
 @media (prefers-reduced-motion: reduce) {
     .ac-card__tilt,
     .ac-card__shadow,
+    .ac-card__shadow::before,
+    .ac-card__shadow::after,
+    .ac-card__glare,
+    .ac-card__glare::before,
+    .ac-card__glare::after,
+    .ac-cb__gloss,
     .ac-cf__art {
         transition: none;
     }

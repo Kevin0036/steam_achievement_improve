@@ -18,6 +18,13 @@
 @import url("./art.css");
 
 :root {
+    /* 固定灯从左上照下。方位角约定：0deg 为正下方（+Y），逆时针/正方向转向右侧（90deg 为 +X，180deg 为正上方 -Y），
+       故 215deg = 正上方偏左 35°，配合仰角 55° 将单位高度阴影投向右下方（+0.402, +0.574）。 */
+    --ac-light-az: 215deg;
+    --ac-light-el: 55deg;
+    --ac-shadow-x: calc(-1 * sin(var(--ac-light-az)) / tan(var(--ac-light-el)));
+    --ac-shadow-y: calc(-1 * cos(var(--ac-light-az)) / tan(var(--ac-light-el)));
+
     /* ── 中性骨架（= SpaceTheme） ─────────────────────────────────────────── */
     --ac-bg: rgb(var(--st-background, 10, 10, 10));
     --ac-surface-1: rgb(var(--st-color-1, 17, 17, 17));

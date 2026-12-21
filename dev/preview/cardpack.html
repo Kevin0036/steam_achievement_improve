@@ -39,6 +39,14 @@
     ?readOnly=1           只读册（和借阅时一样，不能换徽章和封面）
     ?face=months          配合 ?atYear，翻到月份足迹；?face=index 翻到本年目录
     ?pet=1                假装装了桌宠插件：最后一页「未完待续」换成成就小屋（大肥鱼素材只在预览里）
+    ?film=off|a|b         质感第 2 轮：透明护卡膜。写到 <html data-ac-film>：off 隐藏膜、恢复旧卡槽（即第 1 轮样式），
+                          a 克制，b 清晰。不传 = 不写属性 = 正式默认（A）。
+                          被 tactile-round1.html 嵌着、又没写 ?film= 时默认 off，保证第 1 轮对照只比第 1 轮的东西。
+    ?origin=a|b|c         质感第 2 轮：新卡入册的来处，写到 <html data-ac-origin>：a 书下递入 / b 卡套抽出 / c 高处落影。
+                          显式 a/b/c 时标准档和厚重档都走所选来处（含最后 25% 入膜插入）。
+                          不传（或传 default）= 不写属性 = 正式默认：标准档原版流畅演出，厚重档 B 卡套抽出。
+    预览页可以随时调 window.__setFilm('off'|'a'|'b'|null) 和 window.__setOrigin('a'|'b'|'c'|null)，不用重载；
+    __setOrigin(null)（或传 'default'）会撤掉属性，回到正式默认。
 -->
 
 <link rel="stylesheet" href="/theme/options/fonts/beVietnamPro.css">
@@ -107,6 +115,37 @@ import { createTreePage } from '/theme/src/js/ac/treepage.js';
 import { introTierOf } from '/theme/src/js/ac/introfx.js';
 
 const params = new URLSearchParams(location.search);
+
+// 预览专用：质感第 2 轮的两个开关（?film= / ?origin=，说明见文件头）。
+// 属性直接写在 <html> 上，正式主题的 CSS / book.js 按 html[data-ac-film] / html[data-ac-origin] 读；
+// 没有属性就是正式默认（膜 A；来处：标准档原版演出、厚重档 B），这里不替它做主。
+// 来处只认显式的 a/b/c；null、'default' 或别的值都会撤掉 data-ac-origin。
+const FILM_VALUES = ['off', 'a', 'b'];
+const ORIGIN_VALUES = ['a', 'b', 'c'];
+function setRootFlag(name, allowed, value) {
+    const root = document.documentElement;
+    if (allowed.includes(value)) root.setAttribute(name, value);
+    else root.removeAttribute(name);
+    return root.getAttribute(name);
+}
+window.__setFilm = (value) => setRootFlag('data-ac-film', FILM_VALUES, value);
+window.__setOrigin = (value) => setRootFlag('data-ac-origin', ORIGIN_VALUES, value);
+/** 被某个对照页用 iframe 嵌着吗（同源才读得到父页路径，读不到就看 referrer） */
+function embeddedBy(page) {
+    if (window.parent === window) return false;
+    try {
+        return window.parent.location.pathname.endsWith(`/${page}`);
+    } catch {
+        try {
+            return new URL(document.referrer).pathname.endsWith(`/${page}`);
+        } catch {
+            return false;
+        }
+    }
+}
+window.__setFilm(params.get('film') ?? (embeddedBy('tactile-round1.html') ? 'off' : null));
+window.__setOrigin(params.get('origin'));
+
 const perPage = params.get('perPage') === '4' ? 4 : 1;
 // 装订方式：默认最新优先；?binding=sequential 预览「顺序入册」的左开本
 const binding = params.get('binding') === 'sequential' ? 'sequential' : 'newest';
@@ -608,6 +647,7 @@ window.__exportBuild = (options = {}) =>
         yearPages: options.yearPages ?? yearPages,
         types: options.types ?? { cards: true, tickets: true, stamps: true },
         cardIds: options.cardIds ?? null,
+        borderlessBack: options.borderlessBack ?? false,
         onProgress: options.onProgress ?? null,
     });
 window.__exportTest = async (options = {}) => {
@@ -646,6 +686,7 @@ window.__demoIntro = async (tier, fastStyle = null, slot = null) => {
     return card;
 };
 window.__introCard = (tier) => ALL.find((item) => introTierOf(item) === tier) ?? null;
+window.dispatchEvent(new Event('ac-preview-ready'));
 window.__replayIntro = (n = 1) => {
     const next = new URLSearchParams(location.search);
     next.set('intro', String(n));

@@ -169,9 +169,15 @@ test('cancelled date result does not mark unavailable or poison the next open', 
     assert.equal(store.getState().dates.unavailable.size, 0);
 });
 
-// 复核会顺带取到日期，所以 80 款的单次上限不再是第一道闸：每款只请求一次，重开也不重复
-test('review reads each candidate once, keeps its date and never repeats on reopen', async () => {
+// 复核和日期补全共享每轮 80 款的上限，下一轮只续查剩余项。
+test('review shares the date budget and resumes without repeating completed work', async () => {
     reset(85); await loaded();
+    assert.equal(nativeCalls.length, 80);
+    assert.equal(store.getState().cards.length, 85);
+    assert.equal(store.getState().cards.filter(card => card.completedAt != null).length, 80);
+    assert.equal(store.getState().intro.appids.length, 0);
+    store.pause(); await loaded();
+    assert.equal(new Set(nativeCalls).size, 85);
     assert.equal(nativeCalls.length, 85);
     assert.ok(store.getState().cards.every(card => card.completedAt != null));
     store.pause(); await loaded(); assert.equal(nativeCalls.length, 85);
@@ -263,6 +269,44 @@ test('clearAll cancels pending writes so cleared state does not return later', a
     cache.clearAll();
     await new Promise(r => realSetTimeout(r, 1050));
     assert.equal(localStorage.getItem(cache.CACHE_KEYS.KEY_STATE), null);
+});
+
+test('cold candidates render while review is pending, but failed review cannot trigger an intro', async () => {
+    reset();
+    store.ensureAccountScope();
+    cache.writeShelved([]);
+    store.setDatesEnabled(false);
+    let finish;
+    dateMode = () => new Promise(resolve => { finish = resolve; });
+    const loading = store.refresh();
+    await waitFor(() => Boolean(finish));
+    try {
+        const pending = store.getState();
+        assert.equal(pending.phase, 'ready');
+        assert.equal(pending.cards[0].appid, 1001);
+        assert.equal(pending.syncing, true);
+        assert.equal(pending.intro.ready, false);
+    } finally {
+        finish({ result: 2 });
+        await loading;
+    }
+    assert.deepEqual(store.getState().intro.appids, []);
+    assert.equal(store.getState().intro.ready, false);
+});
+
+test('review cursor survives losing all session checks and remains scoped to its account', async () => {
+    reset(85);
+    await store.refresh();
+    assert.equal(nativeCalls.length, 80);
+    const next = cache.readReviewCursor();
+    assert.ok(next && !nativeCalls.includes(next));
+    store.dispose();
+    cache.setAccountScope('other-fixture');
+    assert.equal(cache.readReviewCursor(), null);
+    nativeCalls = [];
+    await store.refresh();
+    assert.equal(nativeCalls[0], next);
+    assert.equal(new Set(nativeCalls).size, 80);
 });
 
 after(() => { store.dispose(); globalThis.setTimeout = realSetTimeout; });

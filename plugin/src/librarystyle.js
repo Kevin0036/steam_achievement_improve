@@ -72,7 +72,12 @@ const seen = new Set();
 const observers = new WeakMap();
 const fxObservers = new WeakMap();
 let startupRetriesStarted = false;
-let liveAllSetsIds = new Set();
+let liveAllSetsIds = null;
+let liveScope;
+let stopped = false;
+let windowHook;
+const pendingPopups = new Set();
+const startupTimers = new Set();
 let allSetsIds = new Set();
 let allSetsSignature = '';
 
@@ -103,48 +108,38 @@ function addPositiveAppid(set, value) {
 
 /** 读取当前账号已由卡册向 Steam 服务端核实过的全集合（本体 + 全部 DLC）appid 列表 */
 export function readVerifiedAllSets(extraIds = null) {
-    const ids = new Set();
+    const scope = getCurrentAccountScope();
+    if (scope !== liveScope) {
+        liveScope = scope;
+        liveAllSetsIds = null;
+    }
     if (Array.isArray(extraIds)) {
         liveAllSetsIds = new Set();
         for (const id of extraIds) addPositiveAppid(liveAllSetsIds, id);
     }
-    for (const id of liveAllSetsIds) ids.add(id);
-
+    // An empty verified list is an explicit downgrade, not a cache miss.
+    if (liveAllSetsIds) return new Set(liveAllSetsIds);
+    const ids = new Set();
+    const verified = new Set();
+    const prefix = scope ? `ac:v1:${scope}:` : 'ac:v1:';
     try {
-        const scope = getCurrentAccountScope();
-        const setKeys = scope ? [`ac:v1:${scope}:sets`, 'ac:v1:sets'] : ['ac:v1:sets'];
-        const stateKeys = scope ? [`ac:v1:${scope}:state`, 'ac:v1:state'] : ['ac:v1:state'];
-
-        for (const key of setKeys) {
-            const raw = window.localStorage?.getItem(key);
-            if (!raw) continue;
-            try {
-                const parsed = JSON.parse(raw);
-                for (const row of Array.isArray(parsed?.entries) ? parsed.entries : []) {
-                    const [appid, entry] = Array.isArray(row) ? row : [];
-                    if (entry?.sets?.allSets === true) addPositiveAppid(ids, appid);
+        const raw = window.localStorage?.getItem(prefix + 'sets');
+        if (raw) {
+            const parsed = JSON.parse(raw);
+            if (Array.isArray(parsed?.entries)) {
+                for (const row of parsed.entries) {
+                    if (!Array.isArray(row) || typeof row[1]?.sets?.allSets !== 'boolean') continue;
+                    addPositiveAppid(verified, row[0]);
+                    if (row[1].sets.allSets) addPositiveAppid(ids, row[0]);
                 }
-            } catch {
-                /* 忽略损坏缓存 */
             }
-            // 命中有作用域的键后不再读取旧无前缀键，避免串号
-            if (scope && key.includes(`:${scope}:`)) break;
         }
-
-        for (const key of stateKeys) {
-            const raw = window.localStorage?.getItem(key);
-            if (!raw) continue;
-            try {
-                const parsed = JSON.parse(raw);
-                for (const card of Array.isArray(parsed?.cards) ? parsed.cards : []) {
-                    if (card?.allSets === true && card?.source !== 'external') {
-                        addPositiveAppid(ids, card.appid);
-                    }
-                }
-            } catch {
-                /* 忽略损坏缓存 */
+        const snapshot = JSON.parse(window.localStorage?.getItem(prefix + 'state') ?? 'null');
+        for (const card of Array.isArray(snapshot?.cards) ? snapshot.cards : []) {
+            // Only fill gaps for games absent from the verified table. A recorded false wins.
+            if (card?.allSets === true && card.source !== 'external' && !verified.has(Number(card.appid))) {
+                addPositiveAppid(ids, card.appid);
             }
-            if (scope && key.includes(`:${scope}:`)) break;
         }
     } catch {
         /* localStorage 不可用时仅靠 Valve DOM */
@@ -661,6 +656,7 @@ export function observeLibraryDocument(doc) {
 
     const flushPending = () => {
         flushScheduled = false;
+        if (stopped) return;
         if (pendingPills.size > 0) {
             const list = [...pendingPills];
             pendingPills.clear();
@@ -827,14 +823,14 @@ export function observeLibraryDocument(doc) {
     hydrateAllInDocument(doc);
 }
 
-export function ensureLibraryStyles(doc, { rehydrate = false } = {}) {
-    if (!doc?.createElement) return;
+export function ensureLibraryStyles(doc, { rehydrate = false, synced = false } = {}) {
+    if (stopped || !doc?.createElement) return;
     try {
         if (doc.defaultView?.closed) {
             seen.delete(doc);
             return;
         }
-        const changed = syncAllSetsCache();
+        const changed = !synced && syncAllSetsCache();
         let style = doc.querySelector(`style[data-ac="${STYLE_ID}"]`);
         if (!style) {
             style = doc.createElement('style');
@@ -861,16 +857,26 @@ function attachPopupWindow(popup) {
             ensureLibraryStyles(doc);
             return;
         }
+        const cleanup = () => {
+            pendingPopups.delete(cleanup);
+            window.clearTimeout(timer);
+            popup.removeEventListener?.('DOMContentLoaded', onReady);
+            popup.removeEventListener?.('load', onReady);
+        };
         const onReady = () => {
             try {
-                if (popup.document?.body) ensureLibraryStyles(popup.document);
+                if (popup.document?.body) {
+                    cleanup();
+                    ensureLibraryStyles(popup.document);
+                }
             } catch {
                 /* 忽略 */
             }
         };
+        const timer = window.setTimeout(() => { onReady(); cleanup(); }, 300);
+        pendingPopups.add(cleanup);
         popup.addEventListener?.('DOMContentLoaded', onReady, { once: true });
         popup.addEventListener?.('load', onReady, { once: true });
-        window.setTimeout(onReady, 300);
     } catch {
         /* 忽略 */
     }
@@ -922,37 +928,46 @@ function collectCandidateDocuments() {
 }
 
 /** 心跳或卡册更新集合判定时补一次：Steam UI 重载后 <style> 会丢，或账号/allSets 刚就绪 */
-export function refreshLibraryStyles(extraAllSets = null) {
+export function refreshLibraryStyles(extraAllSets = null, scope = undefined) {
+    if (stopped || (scope !== undefined && scope !== getCurrentAccountScope())) return;
     const changed = syncAllSetsCache(extraAllSets);
 
-    for (const doc of Array.from(seen)) {
-        try {
-            if (doc.defaultView?.closed) {
-                seen.delete(doc);
-                continue;
-            }
-            if (doc.body) ensureLibraryStyles(doc, { rehydrate: changed });
-        } catch {
-            seen.delete(doc);
-        }
-    }
-
-    for (const doc of collectCandidateDocuments()) {
-        ensureLibraryStyles(doc, { rehydrate: changed });
-    }
+    const docs = collectCandidateDocuments();
+    for (const doc of seen) docs.add(doc);
+    for (const doc of docs) ensureLibraryStyles(doc, { rehydrate: changed, synced: true });
 
     // 启动早期主窗口或当前账号信息可能尚未就绪，补几次短延迟扫描
     if (!startupRetriesStarted) {
         startupRetriesStarted = true;
         for (const delay of [800, 2500, 6000]) {
-            window.setTimeout(() => {
+            const timer = window.setTimeout(() => {
+                startupTimers.delete(timer);
                 const updated = syncAllSetsCache();
                 for (const doc of collectCandidateDocuments()) {
-                    ensureLibraryStyles(doc, { rehydrate: updated });
+                    ensureLibraryStyles(doc, { rehydrate: updated, synced: true });
                 }
             }, delay);
+            startupTimers.add(timer);
         }
     }
+}
+
+export function disposeLibraryStyles() {
+    stopped = true;
+    for (const cleanup of pendingPopups) {
+        try { cleanup(); } catch { /* popup already closed */ }
+    }
+    try {
+        if (typeof windowHook === 'function') windowHook();
+        else windowHook?.unregister?.();
+    } catch { /* host already unloaded */ }
+    for (const timer of startupTimers) window.clearTimeout(timer);
+    startupTimers.clear();
+    for (const doc of seen) {
+        observers.get(doc)?.observer.disconnect();
+        fxObservers.get(doc)?.disconnect();
+    }
+    seen.clear();
 }
 
 export function installLibraryWindowHook() {
@@ -962,8 +977,8 @@ export function installLibraryWindowHook() {
         return false;
     }
     try {
-        register((win) => {
-            if (!win?.m_strName?.startsWith('SP ')) return;
+        windowHook = register((win) => {
+            if (stopped || !win?.m_strName?.startsWith('SP ')) return;
             attachPopupWindow(win.m_popup);
         });
         return true;

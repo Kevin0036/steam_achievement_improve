@@ -1,0 +1,462 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>质感升级第 2 轮 · 透明膜强度对照</title>
+
+<!--
+  B1 开窗卡纸 + 整页共用透明护卡膜 + 四卡页加宽卡纸桥 的强度对照页（第 2 轮，另有 intro-tiers.html 挑入册来处）。
+  计划见 docs/plans/2026-12-13-album-tactile-upgrade-plan.md。
+
+  · 每个格子是一个同源 iframe，加载 cardpack.html，渲染的是正式主题代码，本页不自带任何膜样式；
+  · 三种状态靠 cardpack.html 写到 <html> 上的属性切换，和正式主题约定的接口一致：
+        html[data-ac-film="off"]   隐藏膜、恢复旧卡槽 = 第 1 轮样式（旧版）
+        html[data-ac-film="a"]     A 克制
+        html[data-ac-film="b"]     B 清晰
+    没有属性就是正式默认（A）；这里每一格都显式写出属性，所以不受默认值影响；
+  · 膜的 DOM：卡片页 .ac-page--cards > .ac-page__film（每面仅一层，简化叶不创建），反光带在 .ac-film__band 里。
+    本页只读它们来在顶部显示计数，不改它们；
+  · 本页只在预览里用，不属于主题。
+
+  可选参数（会随按钮同步到地址栏，复制地址即可复现）：
+    ?v=off,a,b            要并排的格子，逗号分隔，顺序固定为 旧版 | A | B（默认 off,a,b 三栏）
+    ?album=grid|dots|astral|velvet   四种册子风格
+    ?n=1|4                单卡 / 四卡
+    ?at=N                 直接摊开到第 N 张
+-->
+
+<style>
+    :root {
+        --bg: #101012;
+        --bar: #18191d;
+        --line: rgba(255, 255, 255, 0.1);
+        --ink: #e8e4da;
+        --ink-dim: rgba(232, 228, 218, 0.58);
+        --accent: #cfae5f;
+        color-scheme: dark;
+    }
+    * { box-sizing: border-box; }
+    html, body { margin: 0; height: 100%; background: var(--bg); color: var(--ink); }
+    body {
+        display: flex;
+        flex-direction: column;
+        font: 13px/1.4 "Segoe UI", "Microsoft YaHei", system-ui, sans-serif;
+    }
+
+    .bar {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 6px 22px;
+        padding: 8px 16px;
+        background: var(--bar);
+        border-bottom: 1px solid var(--line);
+    }
+    .grp { display: flex; align-items: center; gap: 8px; }
+    .grp > .lab { color: var(--ink-dim); font-size: 12px; white-space: nowrap; }
+    .seg {
+        display: inline-flex;
+        padding: 2px;
+        gap: 2px;
+        background: rgba(255, 255, 255, 0.05);
+        border: 1px solid var(--line);
+        border-radius: 999px;
+    }
+    .seg button {
+        padding: 4px 12px;
+        color: var(--ink-dim);
+        font: inherit;
+        white-space: nowrap;
+        background: none;
+        border: 0;
+        border-radius: 999px;
+        cursor: pointer;
+    }
+    .seg button:hover { color: var(--ink); }
+    .seg button[aria-pressed="true"] {
+        color: #1a1710;
+        font-weight: 600;
+        background: var(--accent);
+    }
+    .seg button:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+    .info {
+        flex: 1 1 100%;
+        display: flex;
+        flex-wrap: wrap;
+        gap: 2px 18px;
+        color: var(--ink-dim);
+        font-size: 12px;
+        font-variant-numeric: tabular-nums;
+    }
+    .info:empty { display: none; }
+    .info b { color: var(--ink); font-weight: 600; }
+    .info .warn { color: #f0b9a0; }
+
+    .stage {
+        position: relative;
+        flex: 1;
+        min-height: 0;
+        display: grid;
+        grid-auto-flow: column;
+        grid-auto-columns: 1fr;
+        gap: 1px;
+        background: var(--line);
+    }
+    .pane { position: relative; min-width: 0; min-height: 0; background: #111; }
+    .pane iframe {
+        position: absolute;
+        inset: 0;
+        width: 100%;
+        height: 100%;
+        border: 0;
+        opacity: 0;
+        transition: opacity 0.18s ease;
+    }
+    .pane iframe[data-ready] { opacity: 1; }
+    .tag {
+        position: absolute;
+        bottom: 10px;
+        left: 12px;
+        z-index: 2;
+        padding: 3px 10px;
+        color: var(--ink);
+        font-size: 12px;
+        background: rgba(16, 16, 18, 0.72);
+        border: 1px solid var(--line);
+        border-radius: 999px;
+        pointer-events: none;
+    }
+    .pane[data-film="off"] .tag { color: #f0b9a0; }
+    .pane[data-film="a"] .tag { color: #b6e0b0; }
+    .pane[data-film="b"] .tag { color: #a9cdf0; }
+
+    @media (max-width: 760px) {
+        .stage { grid-auto-flow: row; }
+    }
+    @media (prefers-reduced-motion: reduce) {
+        .pane iframe { transition: none; }
+    }
+</style>
+</head>
+<body>
+
+<header class="bar">
+    <div class="grp"><span class="lab">对照（可多选）</span>
+        <div class="seg" data-key="v" data-multi>
+            <button data-val="off" title="膜关闭、恢复旧卡槽，就是第 1 轮的样子">旧版 · 膜关闭</button>
+            <button data-val="a" title="膜 A：克制，雾度和反光都很轻">A 克制</button>
+            <button data-val="b" title="膜 B：清晰，反光带和封边更明显">B 清晰</button>
+        </div>
+    </div>
+    <div class="grp"><span class="lab">册子风格</span>
+        <div class="seg" data-key="album">
+            <button data-val="grid">方格黑卡</button>
+            <button data-val="dots">墨点手账</button>
+            <button data-val="astral">月相星图</button>
+            <button data-val="velvet">绿绒牌桌</button>
+        </div>
+    </div>
+    <div class="grp"><span class="lab">每页</span>
+        <div class="seg" data-key="n">
+            <button data-val="1">单卡</button>
+            <button data-val="4">四卡</button>
+        </div>
+    </div>
+    <div class="grp"><span class="lab">起始位置</span>
+        <div class="seg" data-key="at">
+            <button data-val="0">扉页</button>
+            <button data-val="12">第 12 张</button>
+            <button data-val="40">第 40 张</button>
+        </div>
+    </div>
+    <div class="grp"><span class="lab">同步翻页</span>
+        <div class="seg" data-turn>
+            <button data-dir="-1">◀ 上一页</button>
+            <button data-dir="1">下一页 ▶</button>
+        </div>
+    </div>
+    <div class="info" id="info" aria-live="polite"></div>
+</header>
+
+<main class="stage" id="stage"></main>
+
+<script>
+(() => {
+    'use strict';
+
+    // 格子的固定顺序：旧版 | A | B
+    const FILMS = ['off', 'a', 'b'];
+    const LABELS = {
+        off: '旧版 · 膜关闭（第 1 轮样式）',
+        a: 'A · 克制',
+        b: 'B · 清晰',
+    };
+    const SHORT = { off: '旧版', a: 'A', b: 'B' };
+    const DEFAULTS = { v: FILMS.join(','), album: 'grid', n: '1', at: '0' };
+    const ALLOWED = {
+        album: ['grid', 'dots', 'astral', 'velvet'],
+        n: ['1', '4'],
+    };
+
+    // ── 状态：同步到地址栏，刷新不丢 ────────────────────────────────────
+    const state = { ...DEFAULTS };
+    const normalizeFilms = value => {
+        const picked = new Set(String(value ?? '').split(',').map(s => s.trim()));
+        const list = FILMS.filter(f => picked.has(f));
+        return list.length ? list.join(',') : DEFAULTS.v;
+    };
+    {
+        const q = new URLSearchParams(location.search);
+        if (q.has('v')) state.v = normalizeFilms(q.get('v'));
+        for (const key of ['album', 'n']) {
+            const val = q.get(key);
+            if (val != null && ALLOWED[key].includes(val)) state[key] = val;
+        }
+        const at = q.get('at');
+        if (at != null && /^\d+$/.test(at)) state.at = at;
+    }
+    const films = () => state.v.split(',');
+    function saveState() {
+        const q = new URLSearchParams();
+        for (const [k, v] of Object.entries(state)) if (v !== DEFAULTS[k]) q.set(k, v);
+        const qs = q.toString();
+        try { history.replaceState(null, '', qs ? `?${qs}` : location.pathname); } catch { /* 沙箱里没有 history 也行 */ }
+    }
+
+    // ── 单个 iframe 面板 ────────────────────────────────────────────────
+    class Pane {
+        constructor(film) {
+            this.film = film; // 'off' | 'a' | 'b'
+            this.el = document.createElement('div');
+            this.el.className = 'pane';
+            this.el.dataset.film = film;
+            const tag = document.createElement('div');
+            tag.className = 'tag';
+            tag.textContent = LABELS[film];
+            this.frame = document.createElement('iframe');
+            this.frame.title = LABELS[film];
+            this.frame.addEventListener('load', () => this.onLoad());
+            this.el.append(tag, this.frame);
+            this.readout = null;
+        }
+
+        /** at：起始位置（第 N 张）；不传就用地址栏里的 at。新加入的格子传入「和已有格子同一页」的位置 */
+        load(at = state.at) {
+            this.frame.removeAttribute('data-ready');
+            this.readout = null;
+            // film 写成显式参数：旧版是 off，A / B 各自写明，不依赖正式默认值
+            const q = new URLSearchParams({ binding: 'sequential', owner: 'Player', film: this.film });
+            if (state.n === '4') q.set('perPage', '4');
+            if (String(at) !== '0') q.set('at', String(at));
+            if (state.album !== 'grid') q.set('album', state.album);
+            this.frame.src = `cardpack.html?${q}`;
+        }
+
+        get doc() {
+            try { return this.frame.contentDocument; } catch { return null; }
+        }
+
+        onLoad() {
+            const doc = this.doc;
+            // 首次挂载 iframe 会先加载 about:blank。只有真实册子就绪才可测量。
+            if (!doc?.defaultView || doc.URL === 'about:blank') return;
+            if (!doc.defaultView.__book) {
+                doc.defaultView.addEventListener('ac-preview-ready', () => {
+                    if (this.doc === doc) this.onLoad();
+                }, { once: true });
+                return;
+            }
+            this.applyAlbum();
+            // 等两帧让样式落稳再显示
+            requestAnimationFrame(() => requestAnimationFrame(() => {
+                if (this.doc !== doc || !doc.documentElement) return;
+                this.frame.setAttribute('data-ready', '');
+                this.measure();
+            }));
+        }
+
+        /** 册子风格就地切换：和 cardpack.html 里 ?album= 的做法一样，直接改 #host 的 data-album */
+        applyAlbum() {
+            const host = this.doc && this.doc.getElementById('host');
+            if (!host) return;
+            if (state.album === 'grid') delete host.dataset.album;
+            else host.dataset.album = state.album;
+        }
+
+        /**
+         * 现在翻到哪：换算成 ?at=N（第 N 张，0 = 扉页）。新格子拿它对齐。
+         * 扉页 / 末页没有「第一张卡」，分别用 0 和 卡数 + 1（goTo 超出卡数就落在末页）。
+         */
+        position() {
+            const win = this.frame.contentWindow;
+            const book = this.frame.hasAttribute('data-ready') && win && win.__book;
+            if (!book) return null;
+            if (book.page <= 0) return 0;
+            if (book.page >= book.pageCount) return book.cards.length + 1;
+            // 顺序装订且无年份页。book.index 优先返回左页卡片，goTo 则把目标放在右页。
+            return book.page * Number(state.n) + 1;
+        }
+
+        /** 翻页（◀ ▶）：每一格各翻一页 */
+        turn(dir) {
+            const win = this.frame.contentWindow;
+            try { win && win.__book && win.__book.turn(dir); } catch { /* 书还没起来 */ }
+            setTimeout(() => this.measure(), 1300);
+        }
+
+        /**
+         * 只读几个数给顶部信息条：摊开的卡页数、膜层数（每个卡页应当恰好一层）、
+         * 四卡页相邻两个窗框之间的卡纸桥宽（cqh）。不写任何东西到 iframe 里。
+         */
+        measure() {
+            const doc = this.doc;
+            if (!doc?.documentElement || !doc.defaultView?.__book) return;
+            const faces = [...doc.querySelectorAll('.ac-page--cards')];
+            const filmOf = face => [...face.children].filter(c => c.classList.contains('ac-page__film'));
+            const withFilm = faces.filter(f => filmOf(f).length === 1).length;
+            const doubled = faces.filter(f => filmOf(f).length > 1).length;
+            const book = doc.querySelector('.ac-book');
+            let bridge = null;
+            if (book && state.n === '4') {
+                const unit = book.clientHeight / 100;
+                const face = doc.querySelector('.ac-leaf[data-visible] .ac-page--cards');
+                const rects = face ? [...face.querySelectorAll('.ac-slot[data-slot]')].map(slot => {
+                    const r = slot.getBoundingClientRect();
+                    const after = doc.defaultView.getComputedStyle(slot, '::after');
+                    const grow = after.content !== 'none' && after.position === 'absolute'
+                        ? { l: -parseFloat(after.left) || 0, t: -parseFloat(after.top) || 0 }
+                        : { l: 0, t: 0 };
+                    return { x: r.left - grow.l, y: r.top - grow.t, w: r.width + 2 * grow.l, h: r.height + 2 * grow.t, slot: Number(slot.dataset.slot) };
+                }) : [];
+                const by = n => rects.find(r => r.slot === n);
+                const [s0, s1, s2] = [by(0), by(1), by(2)];
+                if (s0 && s1 && s2) {
+                    bridge = {
+                        // 不取绝对值：窗框叠在一起时是负数，不会被误报成正的间距
+                        h: (Math.max(s0.x, s1.x) - Math.min(s0.x + s0.w, s1.x + s1.w)) / unit,
+                        v: (Math.max(s0.y, s2.y) - Math.min(s0.y + s0.h, s2.y + s2.h)) / unit,
+                    };
+                }
+            }
+            const win = doc.defaultView;
+            const shown = faces.reduce((sum, face) => sum + filmOf(face).filter(node => {
+                const style = win.getComputedStyle(node);
+                return style.display !== 'none' && style.visibility !== 'hidden';
+            }).length, 0);
+            this.readout = {
+                film: doc.documentElement.dataset.acFilm ?? '（无，正式默认）',
+                faces: faces.length,
+                withFilm,
+                shown,
+                doubled,
+                bridge,
+            };
+            refreshInfo();
+        }
+    }
+
+    // ── 舞台：旧 / A / B 任意组合 ───────────────────────────────────────
+    const stage = document.getElementById('stage');
+    const info = document.getElementById('info');
+    const panes = Object.fromEntries(FILMS.map(f => [f, new Pane(f)]));
+
+    function refreshInfo() {
+        info.replaceChildren();
+        for (const film of films()) {
+            const r = panes[film].readout;
+            if (!r) continue;
+            const span = document.createElement('span');
+            const name = document.createElement('b');
+            name.textContent = SHORT[film];
+            const bits = [`data-ac-film=${r.film}`, `${r.faces} 个卡页`];
+            if (film === 'off') bits.push(r.shown ? `膜还露着 ${r.shown} 层` : '膜已隐藏或不存在');
+            else bits.push(`膜 ${r.withFilm} 层`);
+            if (r.bridge) bits.push(`桥宽 横 ${r.bridge.h.toFixed(2)} / 竖 ${r.bridge.v.toFixed(2)} cqh`);
+            span.append(name, ` ${bits.join(' · ')}`);
+            const bad = film === 'off' ? r.shown : r.doubled;
+            if (bad) {
+                const warn = document.createElement('span');
+                warn.className = 'warn';
+                warn.textContent = film === 'off' ? ' · 旧版不应看得到膜！' : ` · ${r.doubled} 个卡页的膜不止一层！`;
+                span.append(warn);
+            }
+            info.append(span);
+        }
+    }
+
+    function mount({ reload }) {
+        const want = films();
+        // 退出的格子拿掉；留下的格子一个都不碰（iframe 一旦被摘下再挂回去就会重新载入，翻到哪一页都丢了）
+        for (const pane of Object.values(panes)) {
+            if (!want.includes(pane.film) && pane.el.parentNode) pane.el.remove();
+        }
+        // 各栏能独立翻动，新增栏优先与正式档 A 对齐，其次 B，最后旧版。
+        const anchor = reload ? null : [panes.a, panes.b, panes.off].find(p => p.el.parentNode && p.position() != null);
+        const at = anchor ? anchor.position() : null;
+        // 新加入的格子只按 旧 | A | B 的固定顺序插到该在的位置
+        const fresh = [];
+        let previous = null;
+        for (const film of want) {
+            const pane = panes[film];
+            if (pane.el.parentNode) { previous = pane.el; continue; }
+            if (previous) previous.after(pane.el); else stage.prepend(pane.el);
+            previous = pane.el;
+            fresh.push(pane);
+        }
+        for (const pane of want.map(f => panes[f])) {
+            if (reload) pane.load();
+            else if (fresh.includes(pane)) pane.load(at ?? state.at);
+        }
+        refreshInfo();
+    }
+
+    function syncButtons() {
+        for (const seg of document.querySelectorAll('.seg[data-key]')) {
+            const key = seg.dataset.key;
+            for (const btn of seg.querySelectorAll('button')) {
+                const on = key === 'v' ? films().includes(btn.dataset.val) : btn.dataset.val === state[key];
+                btn.setAttribute('aria-pressed', String(on));
+            }
+        }
+    }
+
+    document.querySelector('.bar').addEventListener('click', event => {
+        const turn = event.target.closest('.seg[data-turn] button');
+        if (turn) {
+            for (const f of films()) panes[f].turn(Number(turn.dataset.dir));
+            return;
+        }
+        const btn = event.target.closest('.seg[data-key] button');
+        if (!btn) return;
+        const key = btn.parentNode.dataset.key;
+        const val = btn.dataset.val;
+        if (key === 'v') {
+            // 多选：点一下加入 / 退出，至少留一格
+            const on = new Set(films());
+            if (on.has(val)) { if (on.size === 1) return; on.delete(val); } else on.add(val);
+            state.v = FILMS.filter(f => on.has(f)).join(',');
+            saveState();
+            syncButtons();
+            mount({ reload: false });
+            return;
+        }
+        if (state[key] === val) return;
+        state[key] = val;
+        saveState();
+        syncButtons();
+        if (key === 'album') {
+            // 就地切换，保留当前翻到的页
+            for (const f of films()) panes[f].applyAlbum();
+        } else {
+            // 单 / 四卡、起始位置要重新排版
+            mount({ reload: true });
+        }
+    });
+
+    syncButtons();
+    mount({ reload: true });
+})();
+</script>
+</body>
+</html>

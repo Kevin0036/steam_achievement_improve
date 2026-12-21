@@ -1,10 +1,10 @@
 /**
- * Steam 底部「管理下载」长条上的原创双像素桌宠彩蛋（MIT License）。
+ * Steam 底部「管理下载」长条上的像素桌宠（MIT License）。
  *
  * 设计要点：
  *   1. 不修改 Steam React 树：舞台挂载在主窗口 document.body（position: fixed），
  *      通过 ResizeObserver + resize 紧贴 BottomBar 上缘（脚底踩在底栏上边框线上）；
- *   2. 舞台本身 pointer-events: none，仅两只像素宠物本体接收点击与拖拽，
+ *   2. 舞台本身 pointer-events: none，仅像素宠物本体接收点击与拖拽，
  *      且显式声明 -webkit-app-region: no-drag，绝不误触 Steam 窗口拖动或底栏按钮；
  *   3. 仅在库相关页面（库主页 / 游戏页 / 下载页 / 成就卡包）显示，切到商店 / 社区 / 个人资料时
  *      自动隐藏休眠；静止 45 秒后自然打盹，Steam 失焦或最小化时自动停表回收 Canvas 显存；
@@ -375,6 +375,10 @@ export function syncBottomBarPets(doc) {
 }
 
 /** 设置开关切换或心跳刷新时，同步所有已知 Steam 窗口 */
+export function disposeBottomBarPets() {
+    for (const doc of [...activeDocs]) controllers.get(doc)?.dispose();
+}
+
 export function refreshAllBottomBarPets() {
     for (const doc of Array.from(activeDocs)) {
         try {
@@ -389,7 +393,7 @@ export function refreshAllBottomBarPets() {
     }
 }
 
-/** 打开成就卡包时让两只小桌宠开心蹦一下 */
+/** 打开成就卡包时让三只小桌宠开心蹦一下 */
 export function celebrateBottomBarPets() {
     if (!isEnabled()) return;
     for (const doc of Array.from(activeDocs)) {

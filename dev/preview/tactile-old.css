@@ -1,0 +1,110 @@
+/* ============================================================================
+ * tactile-round1 预览专用：旧版（改造前）规则的临时覆盖。
+ * 仅在 iframe 里 <html data-tactile="old"> 时生效，由 tactile-round1.html 注入。
+ * 内容摘自改造前的 millennium/themes/AchievementCollection/src/css/ac/{card,book,albumstyles}.css
+ * （快照备份在 achievement_improve/.tmp/tactile-old-snapshot/）。不属于主题，不要合进正式代码。
+ * 全部带 !important：新代码为 A2 / A1 可能加了更高特异性的选择器，这里要无条件压回旧样子。
+ * ==========================================================================*/
+
+/* ── 新版加出来的东西：旧版一律没有 ── */
+html[data-tactile="old"] .ac-book__block,
+html[data-tactile="old"] [class*="ac-book__block"] { display: none !important; }
+html[data-tactile="old"] .ac-album::before, html[data-tactile="old"] .ac-album::after,
+html[data-tactile="old"] .ac-book::before, html[data-tactile="old"] .ac-book::after { content: none !important; display: none !important; }
+
+/* ── B2 / A2：旧版桌面（原 book.css .ac-album，各款式共用，albumstyles.css 没有单独桌面） ── */
+html[data-tactile="old"] .ac-album,
+html[data-tactile="old"] .ac-cardpack[data-album] .ac-album {
+    background:
+        radial-gradient(60% 60% at 50% 46%, rgba(255, 255, 255, 0.04), transparent 70%),
+        var(--ac-surface-1) !important;
+}
+
+/* ── A2：旧版书皮投影（原 book.css .ac-book__board） ── */
+html[data-tactile="old"] .ac-book__board {
+    inset: 0 !important;
+    box-shadow:
+        0 3.6cqh 7cqh rgba(0, 0, 0, 0.55),
+        0 0.9cqh 1.8cqh rgba(0, 0, 0, 0.4),
+        inset 0 0 0 1px rgba(255, 255, 255, 0.05),
+        inset 0 1px 0 rgba(255, 255, 255, 0.07) !important;
+}
+
+/* ── A1：旧版书口厚度（4 档 2px 固定 box-shadow；档位由预览页脚本按叶数模拟 data-left/right-depth） ── */
+html[data-tactile="old"] .ac-page--base.ac-page--left,
+html[data-tactile="old"] .ac-page--base.ac-page--right { box-shadow: none !important; }
+
+/* 默认方格黑卡（原 book.css） */
+html[data-tactile="old"] .ac-book[data-right-depth="1"] .ac-page--base.ac-page--right { box-shadow: 2px 0 0 -1px #2a2b30 !important; }
+html[data-tactile="old"] .ac-book[data-right-depth="2"] .ac-page--base.ac-page--right { box-shadow: 2px 0 0 -1px #2a2b30, 4px 0 0 -2px #16171a !important; }
+html[data-tactile="old"] .ac-book[data-right-depth="3"] .ac-page--base.ac-page--right { box-shadow: 2px 0 0 -1px #2a2b30, 4px 0 0 -2px #16171a, 6px 0 0 -3px #2a2b30 !important; }
+html[data-tactile="old"] .ac-book[data-right-depth="4"] .ac-page--base.ac-page--right { box-shadow: 2px 0 0 -1px #2a2b30, 4px 0 0 -2px #16171a, 6px 0 0 -3px #2a2b30, 8px 0 0 -4px #16171a !important; }
+html[data-tactile="old"] .ac-book[data-left-depth="1"] .ac-page--base.ac-page--left { box-shadow: -2px 0 0 -1px #2a2b30 !important; }
+html[data-tactile="old"] .ac-book[data-left-depth="2"] .ac-page--base.ac-page--left { box-shadow: -2px 0 0 -1px #2a2b30, -4px 0 0 -2px #16171a !important; }
+html[data-tactile="old"] .ac-book[data-left-depth="3"] .ac-page--base.ac-page--left { box-shadow: -2px 0 0 -1px #2a2b30, -4px 0 0 -2px #16171a, -6px 0 0 -3px #2a2b30 !important; }
+html[data-tactile="old"] .ac-book[data-left-depth="4"] .ac-page--base.ac-page--left { box-shadow: -2px 0 0 -1px #2a2b30, -4px 0 0 -2px #16171a, -6px 0 0 -3px #2a2b30, -8px 0 0 -4px #16171a !important; }
+
+/* 各册子风格（原 albumstyles.css，边色取 --album-edge-a/b） */
+html[data-tactile="old"] .ac-cardpack[data-album] .ac-book[data-right-depth="1"] .ac-page--base.ac-page--right { box-shadow: 2px 0 0 -1px var(--album-edge-a) !important; }
+html[data-tactile="old"] .ac-cardpack[data-album] .ac-book[data-right-depth="2"] .ac-page--base.ac-page--right { box-shadow: 2px 0 0 -1px var(--album-edge-a), 4px 0 0 -2px var(--album-edge-b) !important; }
+html[data-tactile="old"] .ac-cardpack[data-album] .ac-book[data-right-depth="3"] .ac-page--base.ac-page--right { box-shadow: 2px 0 0 -1px var(--album-edge-a), 4px 0 0 -2px var(--album-edge-b), 6px 0 0 -3px var(--album-edge-a) !important; }
+html[data-tactile="old"] .ac-cardpack[data-album] .ac-book[data-right-depth="4"] .ac-page--base.ac-page--right { box-shadow: 2px 0 0 -1px var(--album-edge-a), 4px 0 0 -2px var(--album-edge-b), 6px 0 0 -3px var(--album-edge-a), 8px 0 0 -4px var(--album-edge-b) !important; }
+html[data-tactile="old"] .ac-cardpack[data-album] .ac-book[data-left-depth="1"] .ac-page--base.ac-page--left { box-shadow: -2px 0 0 -1px var(--album-edge-a) !important; }
+html[data-tactile="old"] .ac-cardpack[data-album] .ac-book[data-left-depth="2"] .ac-page--base.ac-page--left { box-shadow: -2px 0 0 -1px var(--album-edge-a), -4px 0 0 -2px var(--album-edge-b) !important; }
+html[data-tactile="old"] .ac-cardpack[data-album] .ac-book[data-left-depth="3"] .ac-page--base.ac-page--left { box-shadow: -2px 0 0 -1px var(--album-edge-a), -4px 0 0 -2px var(--album-edge-b), -6px 0 0 -3px var(--album-edge-a) !important; }
+html[data-tactile="old"] .ac-cardpack[data-album] .ac-book[data-left-depth="4"] .ac-page--base.ac-page--left { box-shadow: -2px 0 0 -1px var(--album-edge-a), -4px 0 0 -2px var(--album-edge-b), -6px 0 0 -3px var(--album-edge-a), -8px 0 0 -4px var(--album-edge-b) !important; }
+
+/* ── D4：旧版卡片投影——靠 filter: blur 过渡（原 card.css .ac-card__shadow） ── */
+html[data-tactile="old"] .ac-card__shadow {
+    inset: 3% 5% 1% !important;
+    background: rgba(0, 0, 0, 0.6) !important;
+    filter: blur(1.4cqw) !important;
+    transform: translate(0, 1cqw) !important;
+    opacity: 0.55 !important;
+    transition:
+        transform 0.6s var(--ac-ease-out),
+        filter 0.6s var(--ac-ease-out),
+        opacity 0.6s var(--ac-ease-out) !important;
+}
+html[data-tactile="old"] .ac-card[data-hover] .ac-card__shadow {
+    filter: blur(4.5cqw) !important;
+    opacity: 0.75 !important;
+    transform: translate(calc((0.5 - var(--px)) * 7cqw), calc((0.5 - var(--py)) * 6cqw + 5.5cqw)) scale(0.96) !important;
+    transition-duration: 0.14s !important;
+}
+/* 新版如果给卡片投影加了第二层（预模糊交叉淡入），旧版没有 */
+html[data-tactile="old"] .ac-card__shadow ~ .ac-card__shadow,
+html[data-tactile="old"] .ac-card__shadow > * { display: none !important; }
+html[data-tactile="old"] .ac-card__shadow::before, html[data-tactile="old"] .ac-card__shadow::after { content: none !important; display: none !important; }
+
+/* 用旧版最大倾角还原指针坐标，只在对照页生成旧光斑。 */
+html[data-tactile="old"] .ac-card {
+    --px: calc(.5 + tan(atan2(var(--ry), 28deg)));
+    --py: calc(.5 - tan(atan2(var(--rx), 22deg)));
+    --mx: calc(var(--px) * 100%);
+    --my: calc(var(--py) * 100%);
+}
+html[data-tactile="old"] .ac-card__glare::before,
+html[data-tactile="old"] .ac-card__glare::after { content: none !important; }
+html[data-tactile="old"] .ac-book__board::before { inset: 1.25cqh !important; }
+html[data-tactile="old"] .ac-riffle__leaf:not(.ac-riffle__leaf--fast) .ac-leaf__face,
+html[data-tactile="old"] .ac-leaf.is-flying .ac-leaf__face {
+    box-shadow: .4cqh .3cqh .5cqh rgba(0, 0, 0, .35) !important;
+}
+html[data-tactile="old"] .ac-cf,
+html[data-tactile="old"] .ac-cb {
+    background-position: calc(var(--px, .5) * 100%) calc(var(--py, .5) * 100%) !important;
+}
+html[data-tactile="old"] .ac-card__glare {
+    background:
+        radial-gradient(circle at var(--mx) var(--my), rgba(255, 255, 255, 0.32), rgba(255, 255, 255, 0.06) 30%, transparent 58%),
+        linear-gradient(
+            115deg,
+            transparent calc(var(--px) * 60% + 8%),
+            rgba(255, 255, 255, 0.16) calc(var(--px) * 60% + 18%),
+            transparent calc(var(--px) * 60% + 30%)
+        ) !important;
+    mix-blend-mode: overlay !important;
+    transition: opacity 0.4s ease !important;
+}
+html[data-tactile="old"] .ac-card[data-hover] .ac-card__glare { opacity: 1 !important; }

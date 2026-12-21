@@ -254,13 +254,15 @@ export const STR = {
         downloadAgain: '重新下载 ZIP',
         cardFront: '正面',
         cardBack: '反面',
+        borderlessBack: '无边框背面',
+        borderlessHint: '完整封面铺满背面，正面和烫金层保持不变',
         foil: '烫金层',
         readmeName: '说明.txt',
         downloadName: (stamp) => `成就收藏册_印刷素材_${stamp}.zip`,
         folderCards: '成就卡片',
         folderTickets: '年度最爱票根',
         folderStamps: '年份页徽章邮票',
-        readme: ({ date, cardCount, ticketCount, stampCount, failed }) =>
+        readme: ({ date, cardCount, ticketCount, stampCount, failed, borderlessBack }) =>
             [
                 '成就收藏册 · 印刷素材',
                 `导出时间：${date}`,
@@ -280,7 +282,9 @@ export const STR = {
                 '· 烫金层与任意一张正面按同一像素坐标对齐，叠放即可检查位置',
                 '',
                 '说明',
-                '· 成就卡片的出血延续了卡片的彩色边框，裁剪时不会露出白边',
+                borderlessBack
+                    ? '· 正面出血延续彩色边框，无边框背面由完整封面铺满 820 × 1120 px，裁切时请留意边缘内容'
+                    : '· 成就卡片的出血延续了卡片的彩色边框，裁剪时不会露出白边',
                 '· 票根的缺口与邮票的齿孔之外是白色，属于出血与裁切余量，不是画面缺失',
                 '· JPG 已写入 300 DPI 元数据，导入印刷软件后请确认分辨率与出血设置',
             ].join('\n'),
@@ -303,6 +307,13 @@ export const STR = {
     },
 
     /* ── 收藏册（book.js） ──────────────────────────────────────────────── */
+    inspect: {
+        open: '抽出端详 · 拖动卡片或按空格 / Enter',
+        label: (name) => `端详《${name}》 · 横向拖动或按 F 翻面，Esc 放回`,
+        flip: '翻面',
+        close: '放回',
+    },
+
     book: {
         title: '成就收藏册',
         subtitle: 'ACHIEVEMENT COLLECTION',

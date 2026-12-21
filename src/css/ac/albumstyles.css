@@ -85,15 +85,34 @@
         );
 }
 
-/* 书口厚度 */
-.ac-cardpack[data-album] .ac-book[data-right-depth="1"] .ac-page--base.ac-page--right { box-shadow: 2px 0 0 -1px var(--album-edge-a); }
-.ac-cardpack[data-album] .ac-book[data-right-depth="2"] .ac-page--base.ac-page--right { box-shadow: 2px 0 0 -1px var(--album-edge-a), 4px 0 0 -2px var(--album-edge-b); }
-.ac-cardpack[data-album] .ac-book[data-right-depth="3"] .ac-page--base.ac-page--right { box-shadow: 2px 0 0 -1px var(--album-edge-a), 4px 0 0 -2px var(--album-edge-b), 6px 0 0 -3px var(--album-edge-a); }
-.ac-cardpack[data-album] .ac-book[data-right-depth="4"] .ac-page--base.ac-page--right { box-shadow: 2px 0 0 -1px var(--album-edge-a), 4px 0 0 -2px var(--album-edge-b), 6px 0 0 -3px var(--album-edge-a), 8px 0 0 -4px var(--album-edge-b); }
-.ac-cardpack[data-album] .ac-book[data-left-depth="1"] .ac-page--base.ac-page--left { box-shadow: -2px 0 0 -1px var(--album-edge-a); }
-.ac-cardpack[data-album] .ac-book[data-left-depth="2"] .ac-page--base.ac-page--left { box-shadow: -2px 0 0 -1px var(--album-edge-a), -4px 0 0 -2px var(--album-edge-b); }
-.ac-cardpack[data-album] .ac-book[data-left-depth="3"] .ac-page--base.ac-page--left { box-shadow: -2px 0 0 -1px var(--album-edge-a), -4px 0 0 -2px var(--album-edge-b), -6px 0 0 -3px var(--album-edge-a); }
-.ac-cardpack[data-album] .ac-book[data-left-depth="4"] .ac-page--base.ac-page--left { box-shadow: -2px 0 0 -1px var(--album-edge-a), -4px 0 0 -2px var(--album-edge-b), -6px 0 0 -3px var(--album-edge-a), -8px 0 0 -4px var(--album-edge-b); }
+/* 桌面留在静止的册外容器上，木纹与绒面不参与翻页合成。 */
+.ac-cardpack[data-album="dots"] .ac-album {
+    background:
+        radial-gradient(ellipse 85% 110% at 20% 4%, #ffca8717, transparent 72%),
+        var(--ac-grain),
+        repeating-radial-gradient(ellipse 130% 11% at 36% 40%, #321e1344 0 1px, transparent 2px 6px, #d9986210 8px, transparent 10px 17px),
+        linear-gradient(175deg, #493124, #291c16 70%, #211611);
+    background-size: auto, 300px 38px, auto, auto;
+    background-blend-mode: normal, soft-light, normal, normal;
+}
+
+.ac-cardpack[data-album="astral"] .ac-album {
+    background:
+        radial-gradient(ellipse 115% 110% at 16% 6%, rgba(16, 20, 27, 0.28), transparent 68%),
+        var(--ac-grain), repeating-linear-gradient(115deg, rgba(255, 255, 255, 0.03) 0 1px, transparent 1px 3px), #06080d;
+    background-size: auto, 96px 144px, auto, auto;
+    background-blend-mode: normal, soft-light, soft-light, normal;
+}
+
+/* 绿绒牌桌配炭黑皮垫/乌木暗桌面，避免与绿呢内页同色同质或抢亮度。 */
+.ac-cardpack[data-album="velvet"] .ac-album {
+    background:
+        radial-gradient(ellipse 92% 115% at 16% 8%, rgba(44, 40, 35, 0.42), rgba(5, 6, 7, 0.72) 82%),
+        var(--ac-grain),
+        linear-gradient(135deg, #161514, #0d0d0e 58%, #09090a);
+    background-size: auto, 180px 180px, auto;
+    background-blend-mode: normal, soft-light, normal;
+}
 
 /* 卡位 */
 .ac-cardpack[data-album] .ac-slot::after {
@@ -314,4 +333,37 @@
     font-weight: 600;
     border-color: var(--ac-gold-soft);
     background: var(--ac-gold-soft);
+}
+
+/* ── B1 开窗卡纸：各款式的斜面纸芯色与衬底（几何与结构在 book.css） ───────────────
+   窗口是凹进去的，灯在左上：下、右斜面朝向光源 → 亮（--win-lit），上、左斜面背光 → 暗（--win-dim）；
+   --win-back 窗内衬底。--win-dim 取「中间调」（亮度约为 --win-lit 的 0.55–0.7），不用近黑——
+   近黑在中暗纸面上看不见，窗口会只剩半圈边。
+   默认方格册没有 data-album，用 book.css 里 var() 的兜底值：lit #b4b0a3 / dim #7c7970。
+   html[data-ac-film="off"] 时这些都不生效，卡位回到上面「卡位」那一条的凹槽。 */
+
+.ac-cardpack[data-album="dots"] {
+    --win-lit: #c9b48d;
+    --win-dim: #8f7f63;
+    --win-back: #0e0b09;
+}
+
+.ac-cardpack[data-album="astral"] {
+    --win-lit: #a4b3d6;
+    --win-dim: #5a6276;
+    --win-back: #04070f;
+}
+
+.ac-cardpack[data-album="velvet"] {
+    --win-lit: #d7ccaa;
+    --win-dim: #857e69;
+    --win-back: #02100c;
+}
+
+/* 窗口内影由整页膜承担。 */
+:root:not([data-ac-film="off"]) .ac-cardpack[data-album] .ac-slot::after {
+    background: none;
+    box-shadow:
+        0 0 0 0.06cqh rgba(0, 0, 0, 0.6),
+        inset 0 0 0 0.05cqh rgba(0, 0, 0, 0.55);
 }

@@ -823,14 +823,12 @@ function paintBleed(doc, root, face) {
     const size = String(style.backgroundSize || '').trim().split(/\s+/);
     const imageW = resolve(size[0], 'x');
     const imageH = resolve(size[1] ?? size[0], 'y');
-    const px = Number.parseFloat(style.getPropertyValue('--px'));
-    const py = Number.parseFloat(style.getPropertyValue('--py'));
 
     root.style.backgroundImage = image;
     root.style.backgroundSize = `${imageW}px ${imageH}px`;
     root.style.backgroundPosition =
-        `${(rect.width - imageW) * (Number.isFinite(px) ? px : 0.5) + BLEED}px ` +
-        `${(rect.height - imageH) * (Number.isFinite(py) ? py : 0.5) + BLEED}px`;
+        `${(rect.width - imageW) * 0.5 + BLEED}px ` +
+        `${(rect.height - imageH) * 0.5 + BLEED}px`;
     root.style.backgroundRepeat = 'no-repeat';
 }
 
@@ -1083,7 +1081,8 @@ function zipStore(entries) {
     for (const entry of entries) {
         const name = enc.encode(entry.name);
         const data = entry.data;
-        const crc = crc32(data);
+        const crc = entry.crc ?? crc32(data);
+        const size = data.size ?? data.length;
         const when = dosTime(entry.date ?? new Date());
         const local = new Uint8Array(30 + name.length);
         const lv = new DataView(local.buffer);
@@ -1094,8 +1093,8 @@ function zipStore(entries) {
         lv.setUint16(10, when.time, true);
         lv.setUint16(12, when.date, true);
         lv.setUint32(14, crc, true);
-        lv.setUint32(18, data.length, true);
-        lv.setUint32(22, data.length, true);
+        lv.setUint32(18, size, true);
+        lv.setUint32(22, size, true);
         lv.setUint16(26, name.length, true);
         lv.setUint16(28, 0, true);
         local.set(name, 30);
@@ -1110,8 +1109,8 @@ function zipStore(entries) {
         cv.setUint16(12, when.time, true);
         cv.setUint16(14, when.date, true);
         cv.setUint32(16, crc, true);
-        cv.setUint32(20, data.length, true);
-        cv.setUint32(24, data.length, true);
+        cv.setUint32(20, size, true);
+        cv.setUint32(24, size, true);
         cv.setUint16(28, name.length, true);
         cv.setUint16(30, 0, true);
         cv.setUint16(32, 0, true);
@@ -1123,7 +1122,7 @@ function zipStore(entries) {
 
         parts.push(local, data);
         central.push(cd);
-        offset += local.length + data.length;
+        offset += local.length + size;
     }
     const centralSize = central.reduce((sum, part) => sum + part.length, 0);
     const end = new Uint8Array(22);
@@ -1196,12 +1195,22 @@ async function renderCard(ctx, card, serial, tone) {
         cardEl.replaceChildren(back);
         await settleImages(doc, root);
         await inlineImages(doc, root);
-        bleed = await rasterizeStage(doc, root, cssText, size.bleedW, size.bleedH, {
-            x: 0,
-            y: 0,
-            w: size.bleedW,
-            h: size.bleedH,
-        });
+        if (ctx.borderlessBack) {
+            // 复用卡背的自定义图、高清图和回退链。直接铺满印刷画布，不带卡框、圆角、高光或裁切。
+            const art = back.querySelector('.ac-cb__art');
+            if (!art?.naturalWidth || art.hasAttribute('data-missing')) throw new Error('卡背封面加载失败');
+            bleed = doc.createElement('canvas');
+            bleed.width = size.bleedW;
+            bleed.height = size.bleedH;
+            bleed.getContext('2d').drawImage(art, 0, 0, bleed.width, bleed.height);
+        } else {
+            bleed = await rasterizeStage(doc, root, cssText, size.bleedW, size.bleedH, {
+                x: 0,
+                y: 0,
+                w: size.bleedW,
+                h: size.bleedH,
+            });
+        }
         await ctx.addFile(`${STR.export.folderCards}/${label}_${STR.export.cardBack}.jpg`, await jpegFile(doc.defaultView, bleed));
         bleed.width = 0;
     } finally {
@@ -1300,6 +1309,7 @@ export async function buildExportZip({
     yearPages = false,
     types = { cards: true, tickets: true, stamps: true },
     cardIds = null,
+    borderlessBack = false,
     onProgress = null,
     cancelToken = null,
 }) {
@@ -1355,6 +1365,7 @@ export async function buildExportZip({
         owner,
         cssText: fullCss,
         size: SIZES.card,
+        borderlessBack,
         async addFile(path, blob) {
             done += 1;
             files.push({ path, blob, date: new Date() });
@@ -1415,6 +1426,7 @@ export async function buildExportZip({
     const readme = STR.export.readme({
         date: dateText(now),
         cardCount: chosen.cards ? ordered.length : 0,
+        borderlessBack: chosen.cards && borderlessBack,
         ticketCount: chosen.tickets ? assets.tickets.length : 0,
         stampCount: chosen.stamps ? assets.stamps.length : 0,
         failed: failed.length,
@@ -1426,13 +1438,17 @@ export async function buildExportZip({
             date: now,
         },
     ];
+    // Reference original blobs in the ZIP. Only one file needs a byte view for CRC at a time.
     for (const file of files) {
+        if (cancelled()) return { blob: null, fileName: '', files, failed, cancelled: true };
         entries.push({
             name: `${ROOT_FOLDER}/${file.path}`,
-            data: new Uint8Array(await file.blob.arrayBuffer()),
+            data: file.blob,
+            crc: crc32(new Uint8Array(await file.blob.arrayBuffer())),
             date: file.date,
         });
     }
+    if (cancelled()) return { blob: null, fileName: '', files, failed, cancelled: true };
     return {
         blob: zipStore(entries),
         fileName: STR.export.downloadName(stampNow(now)),
@@ -1511,6 +1527,7 @@ export function openExportDialog({ host, cards, owner = {}, yearSelections = {},
     ];
     const counts = {};
     const descs = {};
+    const borderless = el(doc, 'input', 'ac-export__check', { type: 'checkbox', 'data-ac-borderless': '1' });
     for (const row of rows) {
         const option = el(doc, 'label', `ac-export__option${row.count > 0 ? '' : ' is-empty'}`);
         const input = el(doc, 'input', 'ac-export__check', {
@@ -1536,6 +1553,11 @@ export function openExportDialog({ host, cards, owner = {}, yearSelections = {},
         option.append(counts[row.type]);
         options.append(option);
         checks[row.type] = input;
+        if (row.type === 'cards' && row.count > 0) {
+            const label = el(doc, 'label', 'ac-export__borderless');
+            label.append(borderless, STR.export.borderlessBack, el(doc, 'span', null, { text: STR.export.borderlessHint }));
+            options.append(label);
+        }
     }
 
     /* 卡片选择：盖在选项上的第二屏，「完成」回到选项 */
@@ -1710,6 +1732,7 @@ export function openExportDialog({ host, cards, owner = {}, yearSelections = {},
         return (types.cards ? cardFiles : 0) + (types.tickets ? ticketCount : 0) + (types.stamps ? stampCount : 0);
     };
     const refreshTotal = () => {
+        borderless.disabled = running || !checks.cards.checked || picked.size === 0;
         const count = selectedFiles();
         totalLine.textContent = STR.export.total(count);
         actionButton.disabled = running || count === 0;
@@ -1762,6 +1785,7 @@ export function openExportDialog({ host, cards, owner = {}, yearSelections = {},
         actionButton.textContent = STR.export.start;
         actionButton.disabled = true;
         for (const input of Object.values(checks)) input.disabled = true;
+        borderless.disabled = true;
         progressBox.hidden = false;
         barFill.style.width = '0%';
         status.textContent = STR.export.preparing;
@@ -1776,6 +1800,7 @@ export function openExportDialog({ host, cards, owner = {}, yearSelections = {},
                 yearPages,
                 types,
                 cardIds: [...picked],
+                borderlessBack: borderless.checked,
                 cancelToken,
                 onProgress: ({ done, total, label }) => {
                     barFill.style.width = `${total ? Math.round((done / total) * 100) : 0}%`;
@@ -1796,6 +1821,7 @@ export function openExportDialog({ host, cards, owner = {}, yearSelections = {},
                 return;
             }
             result = output;
+            borderless.disabled = !checks.cards.checked || picked.size === 0;
             finished = true;
             saveBlob(doc, output.fileName, output.blob);
             barFill.style.width = '100%';

@@ -169,12 +169,13 @@ export function peekBadgeUrl(appid, level) {
  *
  * @returns {Promise<{levels: Record<string,{url:string,name:string}>, current: object|null}|null>}
  */
-export function loadBadge(appid) {
+export function loadBadge(appid, { signal } = {}) {
+    if (signal?.aborted) return Promise.resolve(null);
     const fixture = fromFixture(appid);
     if (fixture) return Promise.resolve(fixture);
 
     const existing = cache.get(appid);
-    if (existing?.promise) return existing.promise;
+    if (existing?.promise) return subscribeBadge(existing, signal);
 
     const store = getBadgeStore();
     if (!store) {
@@ -186,18 +187,24 @@ export function loadBadge(appid) {
         return Promise.resolve(ready);
     }
 
-    const entry = { status: 'loading', levels: {}, current: null };
+    const entry = { status: 'loading', levels: {}, current: null, waiting: 0 };
     cache.set(appid, entry);
     entry.promise = new Promise((resolve) => {
         let settled = false;
-        let timer = 0;
+        let timer = 0, timeout = 0;
         const finish = (data) => {
             if (settled) return true;
             settled = true;
-            if (timer) clearInterval(timer);
+            clearInterval(timer);
+            clearTimeout(timeout);
+            entry.cancel = null;
             Object.assign(entry, data ?? { status: 'ready', levels: {} });
             resolve(entry);
             return true;
+        };
+        entry.cancel = () => {
+            if (cache.get(appid) === entry) cache.delete(appid);
+            finish(null);
         };
         const attempt = () => {
             let def = null;
@@ -220,7 +227,7 @@ export function loadBadge(appid) {
             if (settled) return;
             attempt();
         }, 200);
-        setTimeout(() => {
+        timeout = setTimeout(() => {
             if (settled) return;
             const icon = currentIcon(appid);
             finish({
@@ -230,7 +237,31 @@ export function loadBadge(appid) {
             });
         }, 3000);
     });
-    return entry.promise;
+    return subscribeBadge(entry, signal);
+}
+
+// A borrow-room timeout must not cancel another reader's shared request.
+function subscribeBadge(entry, signal) {
+    if (!signal) {
+        entry.shared = true;
+        return entry.promise;
+    }
+    entry.waiting++;
+    return new Promise((resolve) => {
+        const abort = () => {
+            entry.waiting--;
+            if (!entry.waiting && !entry.shared) entry.cancel?.();
+            resolve(null);
+        };
+        signal.addEventListener('abort', abort, { once: true });
+        if (signal.aborted) abort();
+        entry.promise.then(result => {
+            if (signal.aborted) return;
+            signal.removeEventListener('abort', abort);
+            entry.waiting--;
+            resolve(result);
+        });
+    });
 }
 
 /** 把徽章数据转成可选项：1–5 + foil（只列真的拿到图的等级） */
@@ -257,6 +288,7 @@ export function levelLabel(level) {
 
 /** 供预览与测试清理内存缓存 */
 export function __clearBadgeCache() {
+    for (const entry of cache.values()) entry.cancel?.();
     cache.clear();
 }
 

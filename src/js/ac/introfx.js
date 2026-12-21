@@ -57,7 +57,8 @@ export function introTierOf(card) {
 export const LIGHTNING = Object.freeze({ strike: 70, land: 300, end: 1750 });
 export const FIRE = Object.freeze({ race: 340, start: 380, land: 640, burn: 2300, end: 2950 });
 
-const HEAVY = Object.freeze({ appear: 950, flip: 1250, admire: 1150, fall: 1500, settle: 420 });
+// fall 里最后 slide 毫秒是过袋口进膜（≥420ms），前面是从端详位落向纸面、对准袋口
+const HEAVY = Object.freeze({ appear: 950, flip: 1250, admire: 1150, fall: 1500, slide: 560, settle: 420 });
 const HEAVY_FLY_AT = HEAVY.appear + HEAVY.flip + HEAVY.admire;
 export const HEAVY_LAND_AT = HEAVY_FLY_AT + HEAVY.fall;
 export const HEAVY_END = HEAVY_LAND_AT + HEAVY.settle;
@@ -727,20 +728,37 @@ function createMotes(doc, play, u, { count, delay, spreadX, startY, rise, durati
     return box;
 }
 
-/** 厚重：灯光压暗，卡片慢慢托起、翻面、端详，再舍不得似地缓缓放下，稳稳落定 */
+/**
+ * 厚重：灯光压暗，卡片按物理来处（默认 B 玻璃纸卡套）托起、翻面、端详；
+ * 然后一边落向纸面一边对准侧开袋口，带着速度平推进膜（袋口接缝固定，≥420ms），落底轻回弹。
+ */
 export function playHeavyIntro(env) {
-    const { doc, book, play, pose, mover, shadow, flipper, sheen, veil, burst, addExtra, slot, target, size, cx, cy, u } = env;
-    const { appear, flip, admire, fall } = HEAVY;
+    const { doc, book, play, pose, mover, shadow, flipper, sheen, veil, burst, addExtra, startOrigin, scheduleInsert, slot, target, size, cx, cy, u } = env;
+    const { appear, flip, admire, slide, settle } = HEAVY;
     const flipAt = appear;
     const revealAt = flipAt + flip * 0.5;
     const shownAt = flipAt + flip;
     const flyAt = HEAVY_FLY_AT;
     const landAt = HEAVY_LAND_AT;
+    const insertAt = landAt - slide;
+    const reboundAt = landAt + settle * 0.36;
     const end = HEAVY_END;
     const at = (ms) => ms / end;
 
     veil.dataset.tier = 'heavy';
     burst.dataset.tier = 'heavy';
+
+    const entry = startOrigin({ appear, end, heavy: true });
+    const ins = scheduleInsert({
+        flyAt,
+        insertAt,
+        seatAt: landAt,
+        reboundAt,
+        end,
+        hold: { x: cx, y: cy, s: 1.16, r: 0 },
+        lift: { dx: entry.sDx, dy: entry.sDy, op: entry.sOp },
+        wobble: -1.1,
+    });
 
     const motes = createMotes(doc, play, u, {
         count: 26,
@@ -753,7 +771,7 @@ export function playHeavyIntro(env) {
     book.append(motes);
     addExtra(motes);
 
-    play(veil, [{ opacity: 0 }, { opacity: 1, offset: at(appear) }, { opacity: 1, offset: at(flyAt + fall * 0.6) }, { opacity: 0 }], {
+    play(veil, [{ opacity: 0 }, { opacity: 1, offset: at(appear) }, { opacity: 1, offset: at(flyAt + (insertAt - flyAt) * 0.4) }, { opacity: 0, offset: at(insertAt) }, { opacity: 0 }], {
         duration: end,
         easing: 'ease-in-out',
     });
@@ -764,7 +782,7 @@ export function playHeavyIntro(env) {
             { opacity: 0.6, transform: 'translate(-50%, -50%) rotate(4deg) scale(0.85)', offset: at(appear) },
             { opacity: 1, transform: 'translate(-50%, -50%) rotate(10deg) scale(1.05)', offset: at(shownAt) },
             { opacity: 0.85, transform: 'translate(-50%, -50%) rotate(18deg) scale(1)', offset: at(flyAt) },
-            { opacity: 0, transform: 'translate(-50%, -50%) rotate(26deg) scale(1.1)', offset: at(landAt) },
+            { opacity: 0, transform: 'translate(-50%, -50%) rotate(25deg) scale(1.08)', offset: at(insertAt) },
             { opacity: 0, transform: 'translate(-50%, -50%) rotate(26deg) scale(1.1)' },
         ],
         { duration: end, easing: 'linear' },
@@ -772,13 +790,11 @@ export function playHeavyIntro(env) {
     play(
         shadow,
         [
-            { opacity: 0, transform: `translateY(${9 * u}px) scaleX(1)` },
-            { opacity: 0.85, transform: `translateY(${8 * u}px) scaleX(1)`, offset: at(flipAt), easing: 'cubic-bezier(.6,0,.4,1)' },
-            { opacity: 0.85, transform: `translateY(${8 * u}px) scaleX(0.1)`, offset: at(revealAt), easing: 'cubic-bezier(.6,0,.4,1)' },
-            { opacity: 0.85, transform: `translateY(${8 * u}px) scaleX(1)`, offset: at(shownAt) },
-            { opacity: 0.85, transform: `translateY(${8 * u}px) scaleX(1)`, offset: at(flyAt), easing: 'cubic-bezier(.45,0,.2,1)' },
-            { opacity: 0.75, transform: `translateY(${2 * u}px) scaleX(0.98)`, offset: at(landAt), easing: 'ease-out' },
-            { opacity: 0.2, transform: `translateY(${0.5 * u}px) scaleX(0.98)` },
+            ...entry.shadowFrames,
+            { opacity: entry.sOp, transform: `translate(${entry.sDx}px, ${entry.sDy}px) scale(0.1, 1)`, offset: at(revealAt), easing: 'cubic-bezier(.6,0,.4,1)' },
+            { opacity: entry.sOp, transform: `translate(${entry.sDx}px, ${entry.sDy}px) scale(1, 1)`, offset: at(shownAt) },
+            { opacity: entry.sOp, transform: `translate(${entry.sDx}px, ${entry.sDy}px) scale(1, 1)`, offset: at(flyAt) },
+            ...ins.shadowFrames,
         ],
         { duration: end },
     );
@@ -825,15 +841,12 @@ export function playHeavyIntro(env) {
     return play(
         mover,
         [
-            { transform: pose(cx, cy + 16 * u, 0.74, -3), opacity: 0, easing: 'cubic-bezier(.25,.6,.25,1)' },
-            { transform: pose(cx, cy, 1.1, -1.2), opacity: 1, offset: at(appear), easing: 'ease-in-out' },
+            ...entry.moverFrames,
             { transform: pose(cx, cy - 1.5 * u, 1.2, 0), opacity: 1, offset: at(revealAt), easing: 'ease-in-out' },
             { transform: pose(cx, cy, 1.16, 0), opacity: 1, offset: at(shownAt), easing: 'ease-in-out' },
             { transform: pose(cx, cy - 1.2 * u, 1.18, 0.9), opacity: 1, offset: at(shownAt + admire * 0.5), easing: 'ease-in-out' },
-            { transform: pose(cx, cy, 1.16, 0), opacity: 1, offset: at(flyAt), easing: 'cubic-bezier(.45,0,.2,1)' },
-            { transform: pose(0, -2 * u, 1.03, 0), opacity: 1, offset: at(flyAt + fall * 0.84), easing: 'cubic-bezier(.5,0,.8,.5)' },
-            { transform: pose(0, 0, 0.99, 0), opacity: 1, offset: at(landAt), easing: 'ease-out' },
-            { transform: pose(0, 0, 1, 0), opacity: 1 },
+            { transform: pose(cx, cy, 1.16, 0), opacity: 1, offset: at(flyAt) },
+            ...ins.moverFrames,
         ],
         { duration: end },
     );

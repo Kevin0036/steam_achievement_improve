@@ -339,9 +339,48 @@ async function loadBackend(version = '1.2.1') {
         files["${ROOT}/plugin.json"] = '{ "name": "AchievementCollection", "version": "${version}", "useBackend": true }'
         ${Object.values(TARGETS).map((relative) => `files["${ROOT}/${relative}"] = "旧版"`).join('\n')}
     `);
-    await engine.doString(readFileSync(path.join(THEME, 'plugin', 'backend', 'main.lua'), 'utf8'));
+    const backend = readFileSync(path.join(THEME, 'plugin', 'backend', 'main.lua'), 'utf8');
+    await engine.doString(`backend = (function()\n${backend}\nend)()`);
     return engine;
 }
+
+test('展柜重复补注册只记一次成功，失败仍告警，卸载释放钩子', { skip: !wasmoon }, async () => {
+    const engine = await loadBackend();
+    try {
+        await engine.doString(`
+            local m, fs = require("millennium"), require("fs")
+            fs.create_directories = function() return true end
+            fs.remove_all = function() end
+            files["/plugin/showcase.js"] = "showcase_achievementscompletionist"
+            files["/plugin/showcase.css"] = "showcase_achievementscompletionist"
+            local seq = 0
+            active = {}
+            function m.add_browser_js()
+                local id = seq
+                seq = seq + 1
+                active[id] = true
+                return id
+            end
+            m.add_browser_css = m.add_browser_js
+            m.remove_browser_module = function(id) active[id] = nil end
+            backend.on_load()
+            backend.on_frontend_loaded()
+            backend.on_frontend_loaded()
+            function countLogs(pattern)
+                local n = 0
+                for _, line in ipairs(logs) do if line:find(pattern, 1, true) then n = n + 1 end end
+                return n
+            end
+        `);
+        assert.equal(await engine.doString('return countLogs("社区展柜已注入")'), 1);
+        assert.equal(await engine.doString('local n=0 for _ in pairs(active) do n=n+1 end return n'), 3);
+        await engine.doString('require("millennium").add_browser_js = function() return -1 end; backend.on_frontend_loaded()');
+        assert.equal(await engine.doString('return countLogs("展柜脚本注入失败")'), 1);
+        assert.equal(await engine.doString('backend.on_unload(); return next(active) == nil'), true);
+    } finally {
+        engine.global.close();
+    }
+});
 
 function installCall(version = '1.2.2', tag = `v${version}`) {
     const assets = Object.keys(TARGETS)

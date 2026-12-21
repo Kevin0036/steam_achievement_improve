@@ -26,8 +26,10 @@
     overflow: hidden;
     container-type: size;
     background:
-        radial-gradient(60% 60% at 50% 46%, rgba(255, 255, 255, 0.04), transparent 70%),
-        var(--ac-surface-1);
+        radial-gradient(ellipse 90% 110% at 17% 9%, rgba(25, 21, 26, 0.14), rgba(4, 4, 7, 0.52) 85%),
+        var(--ac-grain), var(--ac-grain), linear-gradient(115deg, #1a1a1f, #0d0d10);
+    background-size: auto, 176px 176px, 48px 59px, auto;
+    background-blend-mode: normal, soft-light, soft-light, normal;
     font-family: var(--ac-font);
     -webkit-user-select: none;
     user-select: none;
@@ -44,7 +46,8 @@
 
 .ac-book__board {
     position: absolute;
-    inset: 0;
+    /* 最厚时侧边 2.25 + 1.6 − 2.6 = 1.25cqh，顶、底也为 .72cqh 缝线留足余量。 */
+    inset: 1.6cqh -1.6cqh 1cqh;
     z-index: 1;
     border-radius: 1.6cqh;
     background:
@@ -53,19 +56,20 @@
     background-size: 120px 120px, auto;
     background-blend-mode: soft-light, normal;
     box-shadow:
-        0 3.6cqh 7cqh rgba(0, 0, 0, 0.55),
-        0 0.9cqh 1.8cqh rgba(0, 0, 0, 0.4),
-        inset 0 0 0 1px rgba(255, 255, 255, 0.05),
-        inset 0 1px 0 rgba(255, 255, 255, 0.07);
+        0 .28cqh .34cqh rgba(0,0,0,.7),
+        calc(1.9cqh * var(--ac-shadow-x, .402)) calc(1.9cqh * var(--ac-shadow-y, .574)) 2.7cqh .22cqh rgba(0,0,0,.53),
+        0 .32cqh 0 #09090b,
+        inset .09cqh .14cqh 0 rgba(255,255,255,.17),
+        inset -.1cqh -.17cqh .16cqh rgba(0,0,0,.6);
 }
 
 /* 缝线 */
 .ac-book__board::before {
     content: "";
     position: absolute;
-    inset: 1.25cqh;
+    inset: .72cqh;
     border: 1px dashed rgba(255, 255, 255, 0.1);
-    border-radius: 1cqh;
+    border-radius: .95cqh;
 }
 
 /* 书脊：中间一道压痕 */
@@ -83,7 +87,7 @@
 /* 丝带书签：塞在书页之间，只露出书底那一截；点一下或往下拉 = 翻到最后一页 */
 .ac-book__ribbon {
     position: absolute;
-    bottom: -6cqh;
+    bottom: -6.5cqh;
     left: 55%;
     z-index: 0;
     width: 2cqh;
@@ -180,15 +184,61 @@
         linear-gradient(90deg, rgba(255, 255, 255, 0.04) 0%, rgba(255, 255, 255, 0) 3%);
 }
 
-/* 书口厚度：固定页向外多叠几层「纸边」（右边垫的是扉页，左边垫的是「未完待续」） */
-.ac-book[data-right-depth="1"] .ac-page--base.ac-page--right { box-shadow: 2px 0 0 -1px #2a2b30; }
-.ac-book[data-right-depth="2"] .ac-page--base.ac-page--right { box-shadow: 2px 0 0 -1px #2a2b30, 4px 0 0 -2px #16171a; }
-.ac-book[data-right-depth="3"] .ac-page--base.ac-page--right { box-shadow: 2px 0 0 -1px #2a2b30, 4px 0 0 -2px #16171a, 6px 0 0 -3px #2a2b30; }
-.ac-book[data-right-depth="4"] .ac-page--base.ac-page--right { box-shadow: 2px 0 0 -1px #2a2b30, 4px 0 0 -2px #16171a, 6px 0 0 -3px #2a2b30, 8px 0 0 -4px #16171a; }
-.ac-book[data-left-depth="1"] .ac-page--base.ac-page--left { box-shadow: -2px 0 0 -1px #2a2b30; }
-.ac-book[data-left-depth="2"] .ac-page--base.ac-page--left { box-shadow: -2px 0 0 -1px #2a2b30, -4px 0 0 -2px #16171a; }
-.ac-book[data-left-depth="3"] .ac-page--base.ac-page--left { box-shadow: -2px 0 0 -1px #2a2b30, -4px 0 0 -2px #16171a, -6px 0 0 -3px #2a2b30; }
-.ac-book[data-left-depth="4"] .ac-page--base.ac-page--left { box-shadow: -2px 0 0 -1px #2a2b30, -4px 0 0 -2px #16171a, -6px 0 0 -3px #2a2b30, -8px 0 0 -4px #16171a; }
+/* 两个半册各自向外露出纸边，页身遮住其余纹理。两张窄条各自平移而非动画化宽度。 */
+.ac-book__block {
+    --edge-a: var(--album-edge-a, #34353b);
+    --edge-b: var(--album-edge-b, #16171a);
+    --edge-step: .14cqh;
+    --edge-var: .23cqh;
+    position: absolute;
+    z-index: 1;
+    top: 2.8cqh;
+    bottom: 2.8cqh;
+    width: 48.5%;
+    pointer-events: none;
+    background: var(--edge-b);
+    box-shadow: calc(.56cqh * var(--ac-shadow-x, .402)) calc(.56cqh * var(--ac-shadow-y, .574)) .42cqh .12cqh #0009;
+}
+
+.ac-book__block--left { right: 50%; --side: -1; --rim: #ffffff21; border-radius: 1cqh 0 0 1cqh; }
+.ac-book__block--right { left: 50%; --side: 1; --rim: #0003; border-radius: 0 1cqh 1cqh 0; }
+
+.ac-book__block::before,
+.ac-book__block::after {
+    content: "";
+    position: absolute;
+    pointer-events: none;
+    transition: transform 360ms var(--ac-ease-out);
+    background:
+        linear-gradient(var(--rim), transparent 60%, #0003),
+        repeating-linear-gradient(var(--axis), transparent 0 var(--edge-var), rgba(0, 0, 0, 0.14) var(--edge-var) calc(var(--edge-var) + .05cqh), transparent calc(var(--edge-var) + .05cqh) calc(2 * var(--edge-var))),
+        repeating-linear-gradient(var(--axis), var(--edge-a) 0 var(--edge-step), var(--edge-b) var(--edge-step) calc(2 * var(--edge-step)));
+    box-shadow: calc(.48cqh * var(--ac-shadow-x, .402)) calc(.48cqh * var(--ac-shadow-y, .574)) .38cqh #0009;
+}
+
+.ac-book__block::before {
+    --axis: 90deg;
+    inset-block: 0;
+    width: 3cqh;
+    transform: translate(calc(var(--side) * var(--block-depth)), var(--block-bottom));
+}
+.ac-book__block--left::before { left: 0; border-radius: .9cqh 0 0 .65cqh; }
+.ac-book__block--right::before { right: 0; border-radius: 0 .9cqh .65cqh 0; }
+
+.ac-book__block::after {
+    --axis: 180deg;
+    bottom: 0;
+    left: 0;
+    right: 0;
+    height: 1.1cqh;
+    transform: translateY(var(--block-bottom));
+}
+.ac-book__block--left::after { border-radius: 0 0 0 .65cqh; }
+.ac-book__block--right::after { border-radius: 0 0 .65cqh 0; }
+
+@media (prefers-reduced-motion: reduce) {
+    .ac-book__block::before, .ac-book__block::after { transition: none; }
+}
 
 /* 页码（卡片编号） */
 .ac-page__folio {
@@ -273,6 +323,247 @@
 /* 四宫格里检视卡片：整个卡槽提到最上层，倾斜出来的边缘不会被相邻卡片盖住 */
 .ac-book[data-per-page="4"] .ac-slot[data-hover] {
     z-index: 20;
+}
+
+/* ── B1 开窗卡纸 + 整页护卡膜 ────────────────────────────────────────────────
+   构造（自下而上）：卡纸（窗口 45° 斜切露出浅色纸芯）→ 卡（比卡纸面低）→ 整页一层透明膜。
+   · 斜切窗口边：.ac-slot::after 画成四条等宽的斜面，宽 0.5–0.7cqh。窗口是凹进去的，灯在左上
+     （--ac-light-az: 215deg）：上、左内斜面背光 → 暗（--win-dim），下、右内斜面朝向光源 → 亮（--win-lit）；
+     与膜上「上、左内影」（::before）同向，读成凹窗而不是凸起的边框。
+     窗口内沿圆角比卡片自己的圆角略小，卡片圆角处露出一点衬底；
+   · 卡在窗口里被膜压着：悬停不放大（--lift: 1），并按窗口圆角裁切，倾斜出来的角不会越过窗口内沿；
+   · 卡上沿、左沿的 0.3cqh 内影、热压封边亮线、2–3% 的雾度、反光带，都画在整页膜 .ac-page__film 上：
+     每一面只建一层，用遮罩只在窗口里显示，不按卡铺（遮罩 SVG 与下面的卡位尺寸一一对应，改尺寸要一起改）；
+   · 四卡页：窗口之间的平面纸桥 ≥ 2.3cqh（卡 25cqh 宽 + 两侧斜面 + 桥）；
+   · 反光带固定在左上，翻页时随叶片角度扫过，只有单卡页保留指针微视差；
+   · 简化叶 / 高速叶不建膜（book.js fillFace 的 lite），减少动态效果时反光带静止。
+   html[data-ac-film] 只给预览用：off = 隐藏膜 + 恢复第 1 轮的凹槽与四宫格旧尺寸，a（默认）克制，b 清晰。
+   入册时目标窗口和膜层的 data-inserting 只在插入阶段存在。 */
+
+:root:not([data-ac-film="off"]) .ac-book {
+    --win-w: 0.65cqh;
+    --win-ri: 2.4cqh;
+}
+
+:root:not([data-ac-film="off"]) .ac-book[data-per-page="4"] {
+    --win-w: 0.5cqh;
+    --win-ri: 1.15cqh;
+    --win-col: 14.15cqh;
+    --win-row: 19.15cqh;
+}
+
+:root:not([data-ac-film="off"]) .ac-slot {
+    border-radius: var(--win-ri);
+    background: var(--win-back, #0b0b0e);
+}
+
+/* 空槽：露出衬底（深色底板），膜的雾度、封边、反光带照样盖在上面，看上去就是一只空着的卡套 */
+:root:not([data-ac-film="off"]) .ac-slot--empty {
+    background:
+        linear-gradient(142deg, rgba(255, 255, 255, 0.035), rgba(255, 255, 255, 0) 38%, rgba(0, 0, 0, 0.32)),
+        var(--win-back, #0b0b0e);
+}
+
+:root:not([data-ac-film="off"]) .ac-slot::after {
+    inset: calc(-1 * var(--win-w));
+    box-sizing: border-box;
+    border: var(--win-w) solid;
+    /* 上 右 下 左：上、左背光（暗），下、右朝向光源（亮）。默认方格册的中灰 #7c7970 / #b4b0a3 */
+    border-color: var(--win-dim, #7c7970) var(--win-lit, #b4b0a3) var(--win-lit, #b4b0a3) var(--win-dim, #7c7970);
+    border-radius: calc(var(--win-ri) + var(--win-w));
+    background: none;
+    box-shadow:
+        0 0 0 0.06cqh rgba(0, 0, 0, 0.6),
+        inset 0 0 0 0.05cqh rgba(0, 0, 0, 0.55);
+    pointer-events: none;
+}
+
+/* 四宫格：卡缩到 25cqh 宽，换来 ≥2.3cqh 的纸桥；整组外沿仍在整页边框之内 */
+:root:not([data-ac-film="off"]) .ac-book[data-per-page="4"] .ac-slot {
+    height: 35cqh;
+}
+
+:root:not([data-ac-film="off"]) .ac-book[data-per-page="4"] .ac-slot[data-slot="0"] { top: calc(48.5% - var(--win-row)); left: calc(50% - var(--win-col)); }
+:root:not([data-ac-film="off"]) .ac-book[data-per-page="4"] .ac-slot[data-slot="1"] { top: calc(48.5% - var(--win-row)); left: calc(50% + var(--win-col)); }
+:root:not([data-ac-film="off"]) .ac-book[data-per-page="4"] .ac-slot[data-slot="2"] { top: calc(48.5% + var(--win-row)); left: calc(50% - var(--win-col)); }
+:root:not([data-ac-film="off"]) .ac-book[data-per-page="4"] .ac-slot[data-slot="3"] { top: calc(48.5% + var(--win-row)); left: calc(50% + var(--win-col)); }
+
+:root:not([data-ac-film="off"]) .ac-book[data-per-page="4"] .ac-page--left .ac-slot[data-slot="0"] { left: calc(50% + var(--win-col)); }
+:root:not([data-ac-film="off"]) .ac-book[data-per-page="4"] .ac-page--left .ac-slot[data-slot="1"] { left: calc(50% - var(--win-col)); }
+:root:not([data-ac-film="off"]) .ac-book[data-per-page="4"] .ac-page--left .ac-slot[data-slot="2"] { left: calc(50% + var(--win-col)); }
+:root:not([data-ac-film="off"]) .ac-book[data-per-page="4"] .ac-page--left .ac-slot[data-slot="3"] { left: calc(50% - var(--win-col)); }
+
+/* 膜在 z-index 8：检视中的卡槽只比邻卡高一档，仍在膜下面，膜的反光照样盖得住它 */
+:root:not([data-ac-film="off"]) .ac-book[data-per-page="4"] .ac-slot[data-hover] {
+    z-index: 4;
+}
+
+/* 静止与退回时用圆角 overflow 裁边，避免为每张卡常驻一个 clip-path 合成层。
+   仅在交互时给固定的卡盒加精确裁切，内部的倾斜层不能穿过窗口。 */
+:root:not([data-ac-film="off"]) .ac-slot > .ac-card {
+    --lift: 1;
+    border-radius: var(--win-ri);
+    overflow: clip;
+}
+
+:root:not([data-ac-film="off"]) .ac-slot > .ac-card:is([data-hover], :focus-visible, [data-cover-press]) {
+    clip-path: inset(0 round var(--win-ri));
+}
+
+:root:not([data-ac-film="off"]) .ac-riffle__leaf--lite .ac-slot > .ac-card {
+    overflow: visible;
+    clip-path: none;
+}
+
+/* 裁切会把画在卡盒外面的东西一起切掉，两处只在开膜时改成画到盒子里面：
+   · 长按右键进入取景的进度环（.ac-card::after 原先是盒外 box-shadow）；
+   · 键盘焦点环（outline 在 .ac-card__tilt 上，原先 offset 在盒外 0.8cqw）。 */
+:root:not([data-ac-film="off"]) .ac-slot > .ac-card::after {
+    box-shadow:
+        inset 0 0 0 1.5px rgba(102, 192, 244, 0.95),
+        inset 0 0 12px rgba(102, 192, 244, 0.45);
+}
+
+:root:not([data-ac-film="off"]) .ac-slot > .ac-card:focus-visible .ac-card__tilt {
+    outline-offset: -1.2cqw;
+}
+
+/* 整页膜：一面一层，遮罩只留窗口。强度变量 A = 默认，B = html[data-ac-film="b"] */
+.ac-page__film {
+    --film-haze: 0.02;
+    --film-band: 0.07;
+    --film-seal: 0.3;
+    --film-inner: 0.55;
+    --film-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 7275 9440' preserveAspectRatio='none'%3E%3Crect x='994.6' y='689.6' width='5285.7' height='7400' rx='240' fill='%23000'/%3E%3C/svg%3E");
+    --film-ring: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 7275 9440' preserveAspectRatio='none'%3E%3Cdefs%3E%3ClinearGradient id='g' x1='0' y1='0' x2='1' y2='1'%3E%3Cstop offset='0' stop-color='%23fff'/%3E%3Cstop offset='.55' stop-color='%23fff' stop-opacity='.55'/%3E%3Cstop offset='1' stop-color='%23fff' stop-opacity='.3'/%3E%3C/linearGradient%3E%3C/defs%3E%3Cg fill='none' stroke='url(%23g)' stroke-width='15'%3E%3Crect x='1002.1' y='697.1' width='5270.7' height='7385' rx='232.5'/%3E%3C/g%3E%3C/svg%3E");
+    --film-edge: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 7275 9440' preserveAspectRatio='none'%3E%3Cdefs%3E%3ClinearGradient id='t' x1='0' y1='0' x2='0' y2='1'%3E%3Cstop offset='0' stop-opacity='.9'/%3E%3Cstop offset='.4' stop-opacity='.38'/%3E%3Cstop offset='1' stop-opacity='0'/%3E%3C/linearGradient%3E%3ClinearGradient id='l' x1='0' y1='0' x2='1' y2='0'%3E%3Cstop offset='0' stop-opacity='.9'/%3E%3Cstop offset='.4' stop-opacity='.38'/%3E%3Cstop offset='1' stop-opacity='0'/%3E%3C/linearGradient%3E%3C/defs%3E%3Crect x='994.6' y='689.6' width='5285.7' height='30' fill='url(%23t)'/%3E%3Crect x='994.6' y='719.6' width='30' height='7370' fill='url(%23l)'/%3E%3C/svg%3E");
+    position: absolute;
+    inset: 0;
+    z-index: 8;
+    overflow: hidden;
+    contain: layout paint style;
+    pointer-events: none;
+    background: rgb(255 255 255 / var(--film-haze));
+    -webkit-mask: var(--film-mask) 0 0 / 100% 100% no-repeat;
+    mask: var(--film-mask) 0 0 / 100% 100% no-repeat;
+}
+
+.ac-book[data-per-page="4"] .ac-page__film {
+    --film-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 7275 9440' preserveAspectRatio='none'%3E%3Crect x='972.5' y='913.4' width='2500' height='3500' rx='115' fill='%23000'/%3E%3Crect x='3802.5' y='913.4' width='2500' height='3500' rx='115' fill='%23000'/%3E%3Crect x='972.5' y='4743.4' width='2500' height='3500' rx='115' fill='%23000'/%3E%3Crect x='3802.5' y='4743.4' width='2500' height='3500' rx='115' fill='%23000'/%3E%3C/svg%3E");
+    --film-ring: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 7275 9440' preserveAspectRatio='none'%3E%3Cdefs%3E%3ClinearGradient id='g' x1='0' y1='0' x2='1' y2='1'%3E%3Cstop offset='0' stop-color='%23fff'/%3E%3Cstop offset='.55' stop-color='%23fff' stop-opacity='.55'/%3E%3Cstop offset='1' stop-color='%23fff' stop-opacity='.3'/%3E%3C/linearGradient%3E%3C/defs%3E%3Cg fill='none' stroke='url(%23g)' stroke-width='15'%3E%3Crect x='980' y='920.9' width='2485' height='3485' rx='107.5'/%3E%3Crect x='3810' y='920.9' width='2485' height='3485' rx='107.5'/%3E%3Crect x='980' y='4750.9' width='2485' height='3485' rx='107.5'/%3E%3Crect x='3810' y='4750.9' width='2485' height='3485' rx='107.5'/%3E%3C/g%3E%3C/svg%3E");
+    --film-edge: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 7275 9440' preserveAspectRatio='none'%3E%3Cdefs%3E%3ClinearGradient id='t' x1='0' y1='0' x2='0' y2='1'%3E%3Cstop offset='0' stop-opacity='.9'/%3E%3Cstop offset='.4' stop-opacity='.38'/%3E%3Cstop offset='1' stop-opacity='0'/%3E%3C/linearGradient%3E%3ClinearGradient id='l' x1='0' y1='0' x2='1' y2='0'%3E%3Cstop offset='0' stop-opacity='.9'/%3E%3Cstop offset='.4' stop-opacity='.38'/%3E%3Cstop offset='1' stop-opacity='0'/%3E%3C/linearGradient%3E%3C/defs%3E%3Crect x='972.5' y='913.4' width='2500' height='30' fill='url(%23t)'/%3E%3Crect x='972.5' y='943.4' width='30' height='3470' fill='url(%23l)'/%3E%3Crect x='3802.5' y='913.4' width='2500' height='30' fill='url(%23t)'/%3E%3Crect x='3802.5' y='943.4' width='30' height='3470' fill='url(%23l)'/%3E%3Crect x='972.5' y='4743.4' width='2500' height='30' fill='url(%23t)'/%3E%3Crect x='972.5' y='4773.4' width='30' height='3470' fill='url(%23l)'/%3E%3Crect x='3802.5' y='4743.4' width='2500' height='30' fill='url(%23t)'/%3E%3Crect x='3802.5' y='4773.4' width='30' height='3470' fill='url(%23l)'/%3E%3C/svg%3E");
+}
+
+/* B（清透）：光带 .26 → .14，封边 .62 → .45，内影 .74 → .60；雾度不动。默认仍是 A */
+:root[data-ac-film="b"] .ac-page__film {
+    --film-haze: 0.03;
+    --film-band: 0.14;
+    --film-seal: 0.45;
+    --film-inner: 0.6;
+}
+
+:root[data-ac-film="off"] .ac-page__film {
+    display: none;
+}
+
+/* 窗口上沿、左沿被斜面压出的 0.3cqh 内影（落在卡上） */
+.ac-page__film::before,
+.ac-page__film::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    background-repeat: no-repeat;
+    background-size: 100% 100%;
+}
+
+.ac-page__film::before {
+    background-image: var(--film-edge);
+    opacity: var(--film-inner);
+}
+
+/* 热压封边：窗口内沿一圈 0.15cqh 的亮线，左上更亮 */
+.ac-page__film::after {
+    background-image: var(--film-ring);
+    opacity: var(--film-seal);
+}
+
+/* 宽反光带：灯固定在左上，静止时停在左上到中部；指针只做微视差（translate），翻页时才整条扫过（transform） */
+.ac-film__band {
+    position: absolute;
+    top: -30%;
+    bottom: -30%;
+    left: 4%;
+    width: 36%;
+    background: linear-gradient(
+        90deg,
+        rgb(255 255 255 / 0) 0%,
+        rgb(255 255 255 / calc(var(--film-band) * 0.4)) 22%,
+        rgb(255 255 255 / var(--film-band)) 42%,
+        rgb(255 255 255 / calc(var(--film-band) * 0.4)) 60%,
+        rgb(255 255 255 / 0) 70%,
+        rgb(255 255 255 / 0) 76%,
+        rgb(255 255 255 / calc(var(--film-band) * 0.55)) 80%,
+        rgb(255 255 255 / 0) 84%
+    );
+    transform: skewX(-24deg);
+    translate: calc(var(--film-fx, 0) * 1.1cqh) calc(var(--film-fy, 0) * 0.7cqh);
+    transition: translate 0.22s ease-out;
+}
+
+/* 只在翻页与飞页期间预提层。减弱动态时不挂提示，避免选择器优先级冲突。 */
+@media (prefers-reduced-motion: no-preference) {
+    .ac-leaf.is-turning .ac-film__band,
+    .ac-leaf.is-flying .ac-film__band {
+        will-change: transform;
+    }
+}
+
+/* 翻页：叶片转到边缘（0→90°）的那一面，反光带被带向外沿；转过来的那一面，反光带从另一侧回到原位。
+   时长与曲线和叶子本身一致（--ac-turn / --ac-ease-page；滚轮飞页同 book.js 的 WHEEL_FLIGHT_MS）。 */
+@keyframes ac-film-depart {
+    from { transform: translateX(0) skewX(-24deg); }
+    to { transform: translateX(34cqh) skewX(-24deg); }
+}
+
+@keyframes ac-film-arrive {
+    from { transform: translateX(-34cqh) skewX(-24deg); }
+    to { transform: translateX(0) skewX(-24deg); }
+}
+
+.ac-leaf.is-turning[data-turned] > .ac-leaf__face--front .ac-film__band,
+.ac-leaf.is-turning:not([data-turned]) > .ac-leaf__face--back .ac-film__band {
+    animation: ac-film-depart var(--ac-turn) var(--ac-ease-page) both;
+}
+
+.ac-leaf.is-turning[data-turned] > .ac-leaf__face--back .ac-film__band,
+.ac-leaf.is-turning:not([data-turned]) > .ac-leaf__face--front .ac-film__band {
+    animation: ac-film-arrive var(--ac-turn) var(--ac-ease-page) both;
+}
+
+.ac-leaf.is-flying[data-turned] > .ac-leaf__face--front .ac-film__band,
+.ac-leaf.is-flying:not([data-turned]) > .ac-leaf__face--back .ac-film__band {
+    animation: ac-film-depart 540ms cubic-bezier(0.2, 0.25, 0.2, 1) both;
+}
+
+.ac-leaf.is-flying[data-turned] > .ac-leaf__face--back .ac-film__band,
+.ac-leaf.is-flying:not([data-turned]) > .ac-leaf__face--front .ac-film__band {
+    animation: ac-film-arrive 540ms cubic-bezier(0.2, 0.25, 0.2, 1) both;
+}
+
+/* 书签翻阅里的简化叶 / 高速叶：不建膜，这里再兜一层底 */
+.ac-riffle__leaf--lite .ac-slot::after,
+.ac-riffle__leaf--lite .ac-page__film {
+    display: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .ac-leaf .ac-film__band {
+        animation: none !important;
+        transition: none;
+        translate: none;
+        will-change: auto;
+    }
+
 }
 
 /* ── 叶：翻页的单位 ────────────────────────────────────────────────────────
@@ -736,7 +1027,7 @@
     transform: translateX(-160%) skewX(-18deg);
 }
 
-/* 落槽那一下：卡位上亮起一圈金光再散开 */
+/* 只有徽章翻新使用紫色光环。 */
 .ac-intro-ring {
     position: absolute;
     inset: 0;
@@ -746,6 +1037,144 @@
         0 0 0 0.35cqh rgba(255, 220, 120, 0.9),
         0 0 4cqh 1cqh rgba(255, 214, 89, 0.45);
     pointer-events: none;
+}
+
+/* 入册来处 B：哑光玻璃纸（glassine）收藏卡套。
+   和书页上清透的护卡膜是两种材料：暖灰、半透、哑光，带一层纸纤维絮影；两侧是折边，底边是双层折口，
+   顶口居中一个半月形拇指缺口（缺口里直接露出卡背）。没有镜面光带，只有左上来的一层很淡的漫射亮面。
+   正面一层叠在替身卡上面；卡套的投影单独一层落在书页上（在替身卡下面），不会压暗卡面。
+   --u 由 book.js 写入（单页一张时 = 1cqh，四张时等比缩小）。 */
+.ac-intro-sleeve,
+.ac-intro-sleeve-shadow {
+    --u: 1cqh;
+    position: absolute;
+    pointer-events: none;
+    will-change: transform, opacity;
+}
+
+.ac-intro-sleeve {
+    z-index: 6;
+}
+
+.ac-intro-sleeve::before {
+    content: "";
+    position: absolute;
+    inset: calc(-0.8 * var(--u)) calc(-1 * var(--u)) calc(-1.2 * var(--u));
+    border-radius: calc(0.7 * var(--u));
+    background:
+        radial-gradient(130% 90% at 16% 6%, rgba(255, 251, 240, 0.1), rgba(255, 251, 240, 0) 62%),
+        linear-gradient(0deg, rgba(196, 186, 164, 0.2), rgba(196, 186, 164, 0) calc(2.4 * var(--u))),
+        url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='240' height='336'%3E%3Cfilter id='f'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.028 0.016' numOctaves='3' seed='11'/%3E%3CfeColorMatrix values='0 0 0 0 1 0 0 0 0 0.97 0 0 0 0 0.9 0 0 0 0.5 -0.16'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23f)'/%3E%3C/svg%3E") 0 0 / 100% 100% no-repeat,
+        rgba(206, 198, 180, 0.6);
+    box-shadow:
+        inset 0 1px 0 rgba(255, 252, 242, 0.34),
+        inset 1px 0 0 rgba(96, 86, 66, 0.24),
+        inset -1px 0 0 rgba(96, 86, 66, 0.24),
+        inset 0 -1px 0 rgba(96, 86, 66, 0.3),
+        inset 0 0 0 calc(0.9 * var(--u)) rgba(206, 198, 180, 0.2);
+    -webkit-mask: radial-gradient(circle at 50% 0, transparent calc(3.4 * var(--u)), #000 calc(3.4 * var(--u) + 0.6px));
+    mask: radial-gradient(circle at 50% 0, transparent calc(3.4 * var(--u)), #000 calc(3.4 * var(--u) + 0.6px));
+}
+
+/* 拇指缺口的纸切边：一圈极细的亮边 */
+.ac-intro-sleeve__notch {
+    position: absolute;
+    top: calc(-0.8 * var(--u) - 3.4 * var(--u));
+    left: calc(50% - 3.4 * var(--u));
+    width: calc(6.8 * var(--u));
+    height: calc(6.8 * var(--u));
+    border-radius: 50%;
+    box-shadow: 0 0 0 1px rgba(255, 250, 236, 0.22);
+    -webkit-mask: linear-gradient(180deg, transparent 50%, #000 50%);
+    mask: linear-gradient(180deg, transparent 50%, #000 50%);
+}
+
+.ac-intro-sleeve-shadow {
+    z-index: 4;
+    translate: calc(1.3 * var(--u)) calc(2 * var(--u));
+}
+
+.ac-intro-sleeve-shadow::before {
+    content: "";
+    position: absolute;
+    inset: calc(-0.4 * var(--u)) calc(-0.6 * var(--u)) calc(-0.8 * var(--u));
+    border-radius: calc(1.2 * var(--u));
+    background: rgba(0, 0, 0, 0.5);
+    filter: blur(calc(2.2 * var(--u)));
+}
+
+/* 入册插入段：目标卡位与膜层临时进入插入态 */
+.ac-slot[data-incoming][data-inserting] .ac-card {
+    visibility: visible;
+}
+
+.ac-slot[data-inserting]::after {
+    animation: none;
+}
+
+.ac-slot[data-inserting] .ac-card__shadow {
+    opacity: 0;
+}
+
+/* 侧开袋口：膜下真卡只平移倾斜层，由卡盒按窗口静态裁出袋口内侧。开膜时卡盒本来就 overflow:clip；
+   关膜（第 1 轮对照）时只在等待入册期间补上同样的裁切。徽章翻新不走这条路。 */
+:root[data-ac-film="off"] .ac-slot[data-incoming]:not([data-upgrade]) > .ac-card {
+    overflow: clip;
+    border-radius: 5.6% / 4%;
+}
+
+/* 落底瞬间斜切窗口内缘接触影收紧 */
+.ac-intro-contact {
+    position: absolute;
+    inset: 0;
+    z-index: 2;
+    border-radius: var(--win-ri, 5.6% / 4%);
+    pointer-events: none;
+    opacity: 0;
+    box-shadow:
+        inset calc(0.45cqh * var(--ac-shadow-x, 0.402)) calc(0.45cqh * var(--ac-shadow-y, 0.574)) 0.34cqh rgba(0, 0, 0, 0.78),
+        inset 0 0 0 1px rgba(0, 0, 0, 0.52);
+}
+
+.ac-page__film[data-inserting] .ac-film__band {
+    transition: none;
+}
+
+/* 膜面推光：卡前沿把膜顶起来的一道竖向亮脊，跟着前沿走（位移与不透明度由 book.js 按同一条轨迹采样）。
+   峰值 .10（两侧 .04 / .035），只挂在膜里、只在窗口里；离袋口越近越淡，不在接缝处勾亮线。
+   data-ac-film="off" 时随膜隐藏。 */
+.ac-intro-film-pulse {
+    position: absolute;
+    overflow: hidden;
+    border-radius: var(--win-ri, 5.6% / 4%);
+    pointer-events: none;
+}
+
+.ac-intro-film-pulse > i {
+    position: absolute;
+    top: -10%;
+    bottom: -10%;
+    left: 0;
+    width: 26%;
+    background: linear-gradient(
+        90deg,
+        rgba(255, 255, 255, 0) 0%,
+        rgba(255, 255, 255, 0.04) 30%,
+        rgba(255, 255, 255, 0.1) 50%,
+        rgba(255, 255, 255, 0.035) 68%,
+        rgba(255, 255, 255, 0) 100%
+    );
+    opacity: 0;
+    will-change: transform, opacity;
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .ac-intro-sleeve,
+    .ac-intro-sleeve-shadow,
+    .ac-intro-contact,
+    .ac-intro-film-pulse {
+        display: none;
+    }
 }
 
 /* 快速通关的特效层：闪电和火焰都画在这块 canvas 上（比书大一圈，能飞出书外） */
@@ -850,7 +1279,7 @@
 
 .ac-riffle__leaf .ac-leaf__face,
 .ac-leaf.is-flying .ac-leaf__face {
-    box-shadow: 0.4cqh 0.3cqh 0.5cqh rgba(0, 0, 0, 0.35);
+    box-shadow: calc(.8cqh * var(--ac-shadow-x, .402)) calc(.8cqh * var(--ac-shadow-y, .574)) .5cqh rgba(0, 0, 0, 0.35);
 }
 
 .ac-riffle__cover {
@@ -878,10 +1307,237 @@
     will-change: auto !important;
 }
 
+/* ── B3 抽出检视 + B6 卡边厚度 ────────────────────────────────────────── */
+
+.ac-slot > .ac-card[tabindex="0"] {
+    touch-action: none;
+}
+
+/* 空槽：抽出期间只隐藏原卡 shadow，切除 tilt 溢出并禁用原卡 transform/transition；
+   真卡 tilt 由 JS 用 translateX 滑出/滑回，静止期间 visibility 由 JS 接管。 */
+:root:not([data-ac-film="off"]) .ac-slot[data-inspecting] {
+    background:
+        linear-gradient(142deg, rgba(255, 255, 255, 0.035), rgba(255, 255, 255, 0) 38%, rgba(0, 0, 0, 0.32)),
+        var(--win-back, #0b0b0e);
+}
+
+.ac-slot[data-inspecting] > .ac-card {
+    overflow: clip;
+    border-radius: var(--win-ri, 5.6% / 4%);
+    pointer-events: none;
+}
+
+.ac-slot[data-inspecting] > .ac-card .ac-card__shadow {
+    opacity: 0;
+    visibility: hidden;
+    transition: none;
+}
+
+/* resetTilt 已清除倾角。沿用静止 transform，避免放回时由 none 触发一次无效过渡。 */
+.ac-slot[data-inspecting] > .ac-card .ac-card__tilt {
+    transition: none;
+    will-change: auto;
+    outline: none;
+}
+
+/* 检视期间书页、丝带与书口年份标签不接指针 */
+.ac-book[data-inspecting] .ac-book__pages,
+.ac-book[data-inspecting] .ac-book__ribbon,
+.ac-book[data-inspecting] .ac-book__tabs {
+    pointer-events: none;
+}
+
+/* 检视层：在 .ac-book 内绝对铺满 */
+.ac-inspect {
+    position: absolute;
+    inset: 0;
+    z-index: 320;
+    -webkit-user-select: none;
+    user-select: none;
+}
+
+/* 压暗：黑 30%，仅压住书本范围 */
+.ac-inspect__veil {
+    position: absolute;
+    inset: 0;
+    z-index: 0;
+    border-radius: 1.6cqh;
+    background: rgba(0, 0, 0, 0.3);
+    opacity: 1;
+}
+
+/* 槽位锚点：left/top/width/height 由 JS 按槽位写入，不设 perspective 以免引入偏移 */
+.ac-inspect__stage {
+    position: absolute;
+    z-index: 1;
+    pointer-events: none;
+}
+
+/* 移动缩放载体：铺满 stage，JS 写 transform 移动与放大 */
+.ac-inspect__card {
+    --card-edge: 0.35cqw;
+    --card-edge-half: calc(var(--card-edge) / 2);
+
+    position: absolute;
+    inset: 0;
+    container-type: inline-size;
+    pointer-events: auto;
+    touch-action: none;
+    cursor: grab;
+    will-change: transform;
+}
+
+.ac-inspect[data-dragging] .ac-inspect__card,
+.ac-inspect__card[data-dragging] {
+    cursor: grabbing;
+}
+
+/* 3D 旋转载体：JS 在此节点写 perspective() rotateX() rotateY() */
+.ac-inspect__rotor {
+    position: absolute;
+    inset: 0;
+    transform-style: preserve-3d;
+    will-change: transform;
+}
+
+/* 正反卡面：静态 translateZ 到半厚位置 */
+.ac-inspect__face {
+    position: absolute;
+    inset: 0;
+    border-radius: 5.6cqw;
+    -webkit-backface-visibility: hidden;
+    backface-visibility: hidden;
+    box-shadow: calc(4cqw * var(--ac-shadow-x, .402)) calc(4cqw * var(--ac-shadow-y, .574)) 4.2cqw rgba(0, 0, 0, 0.48);
+}
+
+.ac-inspect__face--front {
+    transform: translateZ(var(--card-edge-half));
+}
+
+.ac-inspect__face--back {
+    transform: rotateY(180deg) translateZ(var(--card-edge-half));
+}
+
+.ac-inspect__face .ac-card {
+    cursor: inherit;
+}
+
+.ac-inspect .ac-inspect__face .ac-card .ac-card__tilt {
+    transform: none;
+    transition: none;
+    will-change: auto;
+    outline: none;
+}
+
+.ac-inspect__face .ac-card__shadow,
+.ac-inspect__face .ac-card::after {
+    display: none;
+}
+
+.ac-inspect .ac-card__glare::before,
+.ac-inspect .ac-card__glare::after {
+    transition: opacity 0.2s ease;
+}
+
+/* 检视停稳后不再跑装饰动画。 */
+.ac-book[data-inspecting] .ac-cf__spark {
+    animation-play-state: paused;
+}
+
+/* B6 卡边厚度：深灰蓝实心卡芯，约卡宽 0.35%，略内收并微搭接以减少边缘断裂 */
+.ac-inspect__edge {
+    position: absolute;
+    top: 3.5%;
+    bottom: 3.5%;
+    width: calc(var(--card-edge) + 0.03cqw);
+    box-sizing: border-box;
+    pointer-events: none;
+    -webkit-backface-visibility: hidden;
+    backface-visibility: hidden;
+    box-shadow: inset 0 0 0 0.04cqw rgba(190, 210, 240, 0.14);
+}
+
+.ac-inspect__edge--left {
+    left: 0;
+    background: #2b3342 linear-gradient(180deg, #3f4a5c 0%, #2b3342 52%, #1d232e 100%);
+    transform: translateX(calc(-50% + 0.04cqw)) rotateY(-90deg);
+}
+
+.ac-inspect__edge--right {
+    right: 0;
+    background: #1f2531 linear-gradient(180deg, #2d3544 0%, #1f2531 52%, #151922 100%);
+    transform: translateX(calc(50% - 0.04cqw)) rotateY(90deg);
+}
+
+/* 检视操作栏：位于卡片外底部，只保留放回按钮（360° 拖拽自由翻面） */
+.ac-inspect__controls {
+    position: absolute;
+    bottom: 2.2cqh;
+    left: 50%;
+    z-index: 2;
+    display: flex;
+    align-items: center;
+    gap: 1.2cqh;
+    transform: translateX(-50%);
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity 160ms ease;
+}
+
+.ac-inspect[data-phase="ready"] .ac-inspect__controls {
+    opacity: 1;
+    pointer-events: auto;
+}
+
+.ac-inspect__controls button {
+    height: max(22px, 4.2cqh);
+    min-width: max(56px, 10.4cqh);
+    padding: 0 2.2cqh;
+    border: 1px solid var(--ac-line-strong);
+    border-radius: 999px;
+    background: rgba(18, 20, 26, 0.88);
+    color: var(--ac-text);
+    font: 600 max(12px, 1.55cqh)/1 var(--ac-font);
+    letter-spacing: 0.12em;
+    white-space: nowrap;
+    cursor: pointer;
+    box-shadow: 0 0.6cqh 1.8cqh rgba(0, 0, 0, 0.42);
+    transition: transform 120ms ease;
+}
+
+.ac-inspect__controls button:hover,
+.ac-inspect__controls button:focus-visible {
+    color: #ffffff;
+    border-color: rgba(255, 214, 89, 0.55);
+    background: rgba(30, 34, 44, 0.94);
+    outline: none;
+}
+
+.ac-inspect__controls button:active {
+    transform: scale(0.97);
+}
+
+.ac-inspect__controls .ac-inspect__close {
+    border-color: rgba(102, 192, 244, 0.42);
+    background: rgba(28, 44, 60, 0.9);
+    color: #eaf6ff;
+}
+
+.ac-inspect__controls .ac-inspect__close:hover,
+.ac-inspect__controls .ac-inspect__close:focus-visible {
+    border-color: rgba(102, 192, 244, 0.85);
+    background: rgba(42, 71, 94, 0.95);
+    color: #ffffff;
+}
+
 /* ── 减少动态效果：翻页直接切换 ────────────────────────────────────────── */
 
 @media (prefers-reduced-motion: reduce) {
-    .ac-leaf.is-turning {
+    .ac-leaf.is-turning,
+    .ac-inspect .ac-card__glare::before,
+    .ac-inspect .ac-card__glare::after,
+    .ac-inspect__controls,
+    .ac-inspect__controls button {
         transition: none;
     }
 
