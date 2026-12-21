@@ -129,7 +129,7 @@ export const BIG_SPARKS = [
 ];
 
 /** 徽章周围的三颗大星芒（位置照参考图 4），外加一把细碎的小星点 */
-function sparkles(doc, appid) {
+function sparkles(doc, appid, printed) {
     const box = el(doc, 'div', 'ac-cf__sparkles', { 'aria-hidden': 'true' });
     for (const [x, y, size, delay] of BIG_SPARKS) {
         box.append(
@@ -138,6 +138,17 @@ function sparkles(doc, appid) {
             }),
         );
     }
+    if (printed) {
+        box.dataset.dustSeed = String(appid);
+        box.append(dustPrint(doc, appid));
+    } else {
+        appendDust(box, appid);
+    }
+    return box;
+}
+
+// 飞页和阅读页共用同一组位置、尺寸与随机序列，落页时亮度和轮廓对齐。
+function eachDust(appid, draw) {
     const rand = seeded(appid);
     for (let i = 0; i < 16; i += 1) {
         const x = 6 + rand() * 88;
@@ -145,15 +156,50 @@ function sparkles(doc, appid) {
         // 别压在徽章正中
         if (Math.abs(x - 50) < 16 && y < 50) continue;
         const size = 0.9 + rand() * 1.3;
-        box.append(
-            el(doc, 'i', 'ac-cf__spark ac-cf__spark--dust', {
-                style:
-                    `left:${x.toFixed(1)}%;top:${y.toFixed(1)}%;width:${size.toFixed(2)}cqw;` +
-                    `animation-delay:${(rand() * 4).toFixed(2)}s`,
-            }),
-        );
+        draw(x.toFixed(1), y.toFixed(1), size.toFixed(2), (rand() * 4).toFixed(2));
     }
-    return box;
+}
+
+function appendDust(box, appid) {
+    eachDust(appid, (x, y, size, delay) => {
+        box.append(el(box.ownerDocument, 'i', 'ac-cf__spark ac-cf__spark--dust', {
+            style: `left:${x}%;top:${y}%;width:${size}cqw;animation-delay:${delay}s`,
+        }));
+    });
+}
+
+// 卡宽 1000、高 1400，扣掉四边各 2.3cqw 的镭射边。把 --ac-sparkle 的
+// 四段曲线合到一条路径，避免每翻一页就创建并暂停几十个带遮罩的动画。
+function dustPrint(doc, appid) {
+    const ns = 'http://www.w3.org/2000/svg';
+    const svg = doc.createElementNS(ns, 'svg');
+    svg.setAttribute('viewBox', '0 0 954 1354');
+    svg.setAttribute('class', 'ac-cf__dust-print');
+    const path = doc.createElementNS(ns, 'path');
+    let d = '';
+    eachDust(appid, (x, y, size) => {
+        const h = size * 5;
+        const a = h * 0.09, b = h * 0.38;
+        const curves = [
+            a, h-b, b, h-a, h, h,
+            b-h, a, a-h, b, -h, h,
+            -a, b-h, -b, a-h, -h, -h,
+            h-b, -a, h-a, -b, h, -h,
+        ];
+        d += `M${(x * 9.54).toFixed(1)} ${(y * 13.54 - h).toFixed(1)}c${curves.map(n => n.toFixed(1)).join(' ')}Z`;
+    });
+    path.setAttribute('d', d);
+    path.setAttribute('fill', '#fff');
+    svg.append(path);
+    return svg;
+}
+
+export function startPageSparkles(face) {
+    for (const box of face.querySelectorAll('.ac-cf__sparkles[data-dust-seed]')) {
+        appendDust(box, box.dataset.dustSeed);
+        box.querySelector('.ac-cf__dust-print').remove();
+        delete box.dataset.dustSeed;
+    }
 }
 
 function stat(doc, kind, value, denominator, label) {
@@ -165,6 +211,32 @@ function stat(doc, kind, value, denominator, label) {
     node.append(num);
     node.append(el(doc, 'span', 'ac-sr-only', { text: label }));
     return node;
+}
+
+// 历史卡片的 hero 列表末尾可能混有 library_header。只在正面收口，
+// 不改年份页、卡背及 Steam 自定义背景设置。blob / data 供离线预览使用。
+export function frontArtUrls(art, { hiRes = false } = {}) {
+    const urls = Array.isArray(art?.hero) ? art.hero : [];
+    const custom = [], local = [], remote = [];
+    for (const url of urls) {
+        if (typeof url !== 'string') continue;
+        if (isCustomArtUrl(url)) {
+            custom.push(url);
+            continue;
+        }
+        if (/^(blob:|data:image\/)/i.test(url)) {
+            local.push(url);
+            continue;
+        }
+        const file = url.split(/[?#]/, 1)[0].split('/').pop().replace(/^\d+_/, '');
+        if (!/^library_hero(?:_[a-z0-9-]+)*\.(?:jpe?g|png|webp|avif)$/i.test(file) || /_blur[_.]/i.test(file)) continue;
+        (url.includes('/store_item_assets/') ? remote : local).push(url);
+    }
+    // 大图取景和导出优先高清。翻页先读客户端缓存，避免每张都联网解码 4 倍像素。
+    // 遵循 Steam 给出的完整目录，原地址存在时不额外猜测无目录的高清路径。
+    const hd = hiResCapsules(remote.slice(0, 1));
+    const official = hiRes ? [...hd, ...local] : [...local, ...hd];
+    return [...new Set([...custom, ...official, ...remote])];
 }
 
 /**
@@ -180,8 +252,7 @@ export function createCardFront(doc, card, ctx = {}) {
     const inner = el(doc, 'div', 'ac-cf__inner');
     root.append(inner);
 
-    // 插画：正面优先宽幅主视觉，缺图时先用横幅，最后才用竖版封面
-    const heroUrls = [...(card.art?.hero ?? []), ...(card.art?.header ?? []), ...(card.art?.capsule ?? [])];
+    const heroUrls = frontArtUrls(card.art, { hiRes: ctx.hiRes });
     // 取景框固定住渐隐的范围，图片自己在框里缩放 / 平移
     const frame = el(doc, 'div', 'ac-cf__artframe');
     const art = artImage(doc, heroUrls, 'ac-cf__art');
@@ -189,7 +260,7 @@ export function createCardFront(doc, card, ctx = {}) {
     frame.append(art);
     inner.append(frame);
     inner.append(el(doc, 'div', 'ac-cf__rays', { 'aria-hidden': 'true' }));
-    if (!ctx.lite) inner.append(sparkles(doc, card.appid));
+    if (!ctx.lite) inner.append(sparkles(doc, card.appid, ctx.printDust));
     inner.append(el(doc, 'div', 'ac-cf__badge', { role: 'img', 'aria-label': card.allSets === true ? STR.card.badgeAll : STR.card.badge }));
 
     const body = el(doc, 'div', 'ac-cf__body');
@@ -287,7 +358,7 @@ export function setCardStats(stats, { rare, common, playtimeMin } = {}) {
 /* ── 背面 ────────────────────────────────────────────────────────────── */
 
 /**
- * 竖版封面的 2 倍图：Valve CDN 上同一目录、扩展名前加 `_2x`
+ * Steam 封面的 2 倍图：Valve CDN 上同一目录、扩展名前加 `_2x`
  * （library_600x900.jpg → library_600x900_2x.jpg，library_capsule_schinese.jpg → library_capsule_schinese_2x.jpg）。
  * 客户端本地缓存里只有 1 倍图，所以只从 CDN 地址推，排在原来的候选链前面；取不到就照旧退回 1 倍图。
  */

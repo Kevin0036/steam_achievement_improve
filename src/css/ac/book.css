@@ -357,11 +357,14 @@
     background: var(--win-back, #0b0b0e);
 }
 
-/* 空槽：露出衬底（深色底板），膜的雾度、封边、反光带照样盖在上面，看上去就是一只空着的卡套 */
+/* 空槽沿用纸张的纹理和主题底色，内凹边缘与实卡槽区分。 */
 :root:not([data-ac-film="off"]) .ac-slot--empty {
-    background:
-        linear-gradient(142deg, rgba(255, 255, 255, 0.035), rgba(255, 255, 255, 0) 38%, rgba(0, 0, 0, 0.32)),
-        var(--win-back, #0b0b0e);
+    background: linear-gradient(145deg, rgba(0,0,0,.25), rgba(0,0,0,.09));
+    box-shadow: inset 0 .35cqh 1cqh rgba(0,0,0,.42);
+}
+:root:not([data-ac-film="off"]) .ac-cardpack .ac-book .ac-slot--empty::after {
+    border-color: rgba(0,0,0,.25) rgba(255,255,255,.06) rgba(255,255,255,.08) rgba(0,0,0,.22);
+    box-shadow: inset 0 0 0 1px rgba(0,0,0,.22), 0 1px 0 rgba(255,255,255,.04);
 }
 
 :root:not([data-ac-film="off"]) .ac-slot::after {
@@ -446,6 +449,13 @@
     background: rgb(255 255 255 / var(--film-haze));
     -webkit-mask: var(--film-mask) 0 0 / 100% 100% no-repeat;
     mask: var(--film-mask) 0 0 / 100% 100% no-repeat;
+}
+
+/* 单卡的膜只有一个圆角窗口，按卡槽的中心、比例与高度直接裁切。 */
+.ac-book[data-per-page="1"] .ac-page__film {
+    -webkit-mask: none;
+    mask: none;
+    clip-path: inset(calc(46.5% - 37cqh) calc(50% - 37cqh * 5 / 7) calc(53.5% - 37cqh) round var(--win-ri));
 }
 
 .ac-book[data-per-page="4"] .ac-page__film {
@@ -538,16 +548,6 @@
 .ac-leaf.is-turning[data-turned] > .ac-leaf__face--back .ac-film__band,
 .ac-leaf.is-turning:not([data-turned]) > .ac-leaf__face--front .ac-film__band {
     animation: ac-film-arrive var(--ac-turn) var(--ac-ease-page) both;
-}
-
-.ac-leaf.is-flying[data-turned] > .ac-leaf__face--front .ac-film__band,
-.ac-leaf.is-flying:not([data-turned]) > .ac-leaf__face--back .ac-film__band {
-    animation: ac-film-depart 540ms cubic-bezier(0.2, 0.25, 0.2, 1) both;
-}
-
-.ac-leaf.is-flying[data-turned] > .ac-leaf__face--back .ac-film__band,
-.ac-leaf.is-flying:not([data-turned]) > .ac-leaf__face--front .ac-film__band {
-    animation: ac-film-arrive 540ms cubic-bezier(0.2, 0.25, 0.2, 1) both;
 }
 
 /* 书签翻阅里的简化叶 / 高速叶：不建膜，这里再兜一层底 */
@@ -1282,6 +1282,42 @@
     box-shadow: calc(.8cqh * var(--ac-shadow-x, .402)) calc(.8cqh * var(--ac-shadow-y, .574)) .5cqh rgba(0, 0, 0, 0.35);
 }
 
+/* 膜、纸纹、光芒与卡面始终保留。滚轮翻动时只停光带，点击翻页仍按原轨迹扫过。 */
+.ac-book__pages .ac-leaf.is-flying .ac-leaf__face .ac-film__band {
+    animation: none;
+    transition: none;
+}
+.ac-book__pages .ac-leaf.is-trailing .ac-film__band {
+    will-change: auto;
+}
+.ac-book__pages .ac-leaf__face:not([data-reading]) .ac-card__tilt {
+    transform: none;
+    transition: none;
+}
+.ac-book__pages .ac-leaf__face .ac-cf__art {
+    transition: none;
+}
+
+/* Steam 库左栏的同步省略号反复改写 ::after 的 content。
+   只在同一库窗口打开收藏册时固定这一个小框，点仍按原节奏变化。 */
+:is(.LibraryDisplaySizeSmall, .LibraryDisplaySizeMedium, .LibraryDisplaySizeLarge):has(.ac-cardpack)
+    .Kv3yOrdEZ10- .gy9j6sJ39P4- {
+    contain: layout size;
+    height: 1lh;
+    vertical-align: bottom;
+}
+
+/* 只绘制露出的书页、飞页和落点。下层仍正常排版和加载；点击翻页时提前露出下层。 */
+.ac-book:not([data-turning]) .ac-book__pages > .ac-leaf:not([data-visible], .is-flying, .is-turning, [data-rest]) {
+    opacity: 0;
+    pointer-events: none;
+}
+
+/* 保持正反面独立合成，不在落页的瞬间更换布局边界。 */
+.ac-book__pages .ac-leaf__face.ac-page--cards {
+    contain: layout paint;
+}
+
 .ac-riffle__cover {
     z-index: 0;
 }
@@ -1439,8 +1475,8 @@
     transition: opacity 0.2s ease;
 }
 
-/* 检视停稳后不再跑装饰动画。 */
-.ac-book[data-inspecting] .ac-cf__spark {
+/* 检视时只暂停背景书页，抽出的卡片仍按正常动效偏好闪烁。 */
+.ac-book[data-inspecting] .ac-leaf .ac-cf__spark {
     animation-play-state: paused;
 }
 

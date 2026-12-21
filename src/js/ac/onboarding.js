@@ -9,6 +9,7 @@
  */
 
 import STR from './strings.js';
+import { markInspectNoticeSeen, pendingInspectNotice } from './cache.js';
 
 const KEY = 'ac:v1:onboarding';
 /**
@@ -74,12 +75,16 @@ export function markTreeNoticeSeen() {
  * @returns {{ close(): void, destroy(): void }}
  */
 export function showTreeNotice(host, { onOpenSettings = null, onClose = null } = {}) {
+    return showNotice(host, STR.notice, 'ac-tree-notice-title', onOpenSettings, onClose);
+}
+
+function showNotice(host, copy, titleId, onOpenSettings, onClose) {
     const doc = host.ownerDocument;
     const win = doc.defaultView;
     let closed = false;
 
     const root = el(doc, 'div', 'ac-onboarding ac-onboarding--notice', {
-        attrs: { role: 'dialog', 'aria-modal': 'true', 'aria-labelledby': 'ac-tree-notice-title' },
+        attrs: { role: 'dialog', 'aria-modal': 'true', 'aria-labelledby': titleId },
     });
     const backdrop = el(doc, 'div', 'ac-onboarding__backdrop', { attrs: { 'aria-hidden': 'true' } });
     const panel = el(doc, 'div', 'ac-onboarding__panel');
@@ -87,29 +92,31 @@ export function showTreeNotice(host, { onOpenSettings = null, onClose = null } =
     const head = el(doc, 'div', 'ac-onboarding__head');
     head.append(
         el(doc, 'div', 'ac-onboarding__badge', { attrs: { 'aria-hidden': 'true' } }),
-        el(doc, 'div', 'ac-onboarding__eyebrow', { text: STR.notice.eyebrow }),
+        el(doc, 'div', 'ac-onboarding__eyebrow', { text: copy.eyebrow }),
     );
 
     const slide = el(doc, 'div', 'ac-onboarding__slide');
-    const title = el(doc, 'h2', 'ac-onboarding__title', { text: STR.notice.title });
-    title.id = 'ac-tree-notice-title';
-    const desc = el(doc, 'p', 'ac-onboarding__desc', { text: STR.notice.desc });
+    const title = el(doc, 'h2', 'ac-onboarding__title', { text: copy.title });
+    title.id = titleId;
+    const desc = el(doc, 'p', 'ac-onboarding__desc', { text: copy.desc });
     const points = el(doc, 'ul', 'ac-onboarding__points');
-    for (const point of STR.notice.points) points.append(el(doc, 'li', null, { text: point }));
+    for (const point of copy.points) points.append(el(doc, 'li', null, { text: point }));
     slide.append(title, desc, points);
 
     const foot = el(doc, 'div', 'ac-onboarding__foot ac-onboarding__foot--notice');
-    const later = el(doc, 'button', 'ac-onboarding__prev', { text: STR.notice.later, attrs: { type: 'button' } });
+    const later = el(doc, 'button', onOpenSettings ? 'ac-onboarding__prev' : 'ac-onboarding__next is-finish', {
+        text: copy.later, attrs: { type: 'button' },
+    });
     foot.append(later);
     let open = null;
     if (typeof onOpenSettings === 'function') {
-        open = el(doc, 'button', 'ac-onboarding__next is-finish', { text: STR.notice.open, attrs: { type: 'button' } });
+        open = el(doc, 'button', 'ac-onboarding__next is-finish', { text: copy.open, attrs: { type: 'button' } });
         foot.append(open);
     }
 
     const closeButton = el(doc, 'button', 'ac-onboarding__close', {
         text: '×',
-        attrs: { type: 'button', 'aria-label': STR.notice.close },
+        attrs: { type: 'button', 'aria-label': copy.close },
     });
 
     function close() {
@@ -145,6 +152,53 @@ export function showTreeNotice(host, { onOpenSettings = null, onClose = null } =
     (open ?? later).focus?.({ preventScroll: true });
 
     return { close, destroy: close, get root() { return root; } };
+}
+
+/** 扉页、年份页可能没有卡。等读者翻到有卡的页面，避免替用户跳页。 */
+export function waitForInspectNotice(host, onOpenChange) {
+    const scope = pendingInspectNotice();
+    if (!scope || shouldShowOnboarding()) return undefined;
+    const doc = host.ownerDocument;
+    const win = doc.defaultView;
+    let notice;
+    let timer;
+    let disposed = false;
+    const observer = new win.MutationObserver(schedule);
+    function schedule() {
+        if (!timer) timer = win.setTimeout(check, 450);
+    }
+    function check() {
+        timer = 0;
+        if (!host.isConnected || pendingInspectNotice() !== scope) {
+            observer.disconnect();
+            return;
+        }
+        if (!cardSlot(host)) return;
+        // 从插件设置打开卡包时，设置面板可能仍在它后面。只有挡在卡包前面才等待。
+        const rect = host.getBoundingClientRect();
+        const top = doc.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2);
+        if (host.querySelector('.ac-book:is([data-turning], [data-riffle], [data-inspecting], [data-intro]), .ac-coveredit, .ac-year-picker')
+            || doc.querySelector('.ac-guide, .ac-onboarding, .ac-update, .ac-hidden, .ac-borrow')
+            || top?.closest('.ac-plugin-panel')) {
+            schedule();
+            return;
+        }
+        observer.disconnect();
+        notice = showNotice(host.parentElement ?? host, STR.inspectNotice, 'ac-inspect-notice-title', null, () => {
+            // 切换账号、卸载卡包或让位给入册动画时不算读过。
+            if (!disposed) markInspectNoticeSeen(scope);
+            onOpenChange(false);
+        });
+        onOpenChange(true);
+    }
+    observer.observe(host, { subtree: true, childList: true, attributes: true, attributeFilter: ['tabindex', 'data-visible', 'data-incoming'] });
+    timer = win.setTimeout(check, 900);
+    return () => {
+        disposed = true;
+        observer.disconnect();
+        win.clearTimeout(timer);
+        notice?.destroy();
+    };
 }
 
 /* ── 新手引导 ───────────────────────────────────────────────────────────── */

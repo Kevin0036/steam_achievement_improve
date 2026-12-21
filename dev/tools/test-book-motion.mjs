@@ -620,3 +620,131 @@ test('入册中途离开：书销毁时不报错', async () => {
     assert.deepEqual(errors, []);
     await page.close();
 });
+
+test('前后翻页时预排星点合在一层，阅读时原位恢复每颗动画', async () => {
+    const { page, errors } = await openBook('binding=sequential&perPage=4&fresh=1&at=18');
+    try {
+        for (const dir of [1, -1]) {
+            const report = await page.evaluate(async dir => {
+                const pages = document.querySelector('.ac-book__pages');
+                const old = pages.querySelector('[data-reading] .ac-cf__spark--dust');
+                const roll = () => pages.dispatchEvent(new WheelEvent('wheel', { deltaY: dir*100, bubbles: true, cancelable: true }));
+                roll();
+                const paused = getComputedStyle(old).animationPlayState;
+                const box = pages.querySelector('.ac-leaf[data-show-front] > .ac-leaf__face--front .ac-cf__sparkles, .ac-leaf[data-show-back] > .ac-leaf__face--back .ac-cf__sparkles');
+                const print = box.querySelector('.ac-cf__dust-print');
+                const marks = print?.querySelector('path').getAttribute('d').match(/M/g)?.length;
+                const compact = !!marks && !box.querySelector('.ac-cf__spark--dust') &&
+                    getComputedStyle(print).opacity === '0.32' && !box.getAnimations({subtree:true}).length;
+                await Promise.all([...pages.querySelectorAll('.is-flying')].flatMap(n => n.getAnimations().map(a => a.finished)));
+                await new Promise(resolve => requestAnimationFrame(resolve));
+                const dust = [...box.querySelectorAll('.ac-cf__spark--dust')];
+                const resumed = !!box.closest('[data-reading]') && !box.querySelector('svg') && dust.length > 0 &&
+                    dust.every(n => getComputedStyle(n).animationPlayState === 'running' && n.getAnimations().length === 1);
+                return { paused, compact, resumed, count: dust.length, marks };
+            }, dir);
+            assert.equal(report.paused, 'paused');
+            assert.ok(report.resumed);
+            if (dir > 0) {
+                assert.ok(report.compact);
+                assert.equal(report.count, report.marks);
+            }
+        }
+        assert.deepEqual(errors, []);
+    } finally {
+        await page.close();
+    }
+});
+
+test('滚轮把远端卡页移到空闲时段，翻完恢复装饰，关册取消排队任务', async () => {
+    const { page, errors } = await openBook('binding=sequential&perPage=4&fresh=1&at=18');
+    try {
+        const result = await page.evaluate(() => {
+            const tasks = new Map();
+            let id = 0;
+            window.requestIdleCallback = cb => { tasks.set(++id, cb); return id; };
+            window.cancelIdleCallback = key => tasks.delete(key);
+            const pages = document.querySelector('.ac-book__pages');
+            const leaves = () => [...pages.querySelectorAll('.ac-leaf')];
+            const before = new Set(leaves());
+            const page = window.__book.page;
+            const wheel = () => pages.dispatchEvent(new WheelEvent('wheel', { deltaY: 100, cancelable: true, bubbles: true }));
+            window.__probe = { tasks, wheel };
+            wheel();
+            const now = window.__book.page;
+            const onInput = leaves().filter(node => !before.has(node)).length;
+            const reading = pages.querySelectorAll('[data-reading]').length;
+            const pending = tasks.size;
+            for (const [key, fn] of tasks) {
+                tasks.delete(key);
+                fn();
+            }
+            const added = leaves().filter(node => !before.has(node));
+            return { turns: now - page, onInput, reading, pending, added: added.length,
+                active: added.some(node => node.querySelector('[tabindex="0"]')) };
+        });
+        assert.deepEqual(result, { turns: 1, onInput: 0, reading: 0, pending: 1, added: 1, active: false });
+        await page.waitForSelector('.ac-leaf.is-flying', { state: 'detached' });
+        assert.equal(await page.locator('.ac-leaf__face[data-reading] .ac-page__film:visible').count(), 2);
+        const cleanup = await page.evaluate(() => {
+            const { tasks, wheel } = window.__probe;
+            wheel();
+            const queued = tasks.size;
+            window.__book.destroy();
+            return { queued, left: tasks.size };
+        });
+        assert.deepEqual(cleanup, { queued: 1, left: 0 });
+        assert.deepEqual(errors, []);
+    } finally {
+        await page.close();
+    }
+});
+
+test('连滚只加快先起飞的叶和对应阴影，落页恢复完整卡面', async () => {
+    const { page, errors } = await openBook('binding=sequential&perPage=4&fresh=1&at=18');
+    try {
+        const result = await page.evaluate(async () => {
+            const pages = document.querySelector('.ac-book__pages');
+            const wheel = () => pages.dispatchEvent(new WheelEvent('wheel', { deltaY:100, cancelable:true, bubbles:true }));
+            const first = window.__book.page;
+            wheel();
+            const leaf = pages.querySelector('.ac-leaf.is-flying');
+            const motion = leaf.getAnimations()[0];
+            const speed = motion.playbackRate;
+            const alwaysVisible = ['.ac-page__film','.ac-cf__rays','.ac-cf__sparkles','.ac-cf__spark'].every(selector=>{
+                const node = leaf.querySelector(selector);
+                return node && getComputedStyle(node).display !== 'none';
+            });
+            const onTop = [...pages.querySelectorAll('.ac-leaf:is([data-rest],[data-visible],.is-flying)')];
+            const under = [...pages.querySelectorAll('.ac-leaf:not([data-rest],[data-visible],.is-flying)')];
+            const stacked = onTop.length >= 3 && under.length > 0 &&
+                onTop.every(n=>getComputedStyle(n).opacity === '1') &&
+                under.every(n=>getComputedStyle(n).opacity === '0');
+            const shadows = [...leaf.querySelectorAll('.ac-page__shade')].flatMap(n=>n.getAnimations());
+            const nextTurn = new Promise(resolve => {
+                const observer = new MutationObserver(() => {
+                    if (window.__book.page === first+2) {
+                        observer.disconnect();
+                        resolve();
+                    }
+                });
+                observer.observe(pages,{attributes:true,subtree:true,attributeFilter:['class']});
+                setTimeout(()=>{ observer.disconnect();resolve(); },1000);
+            });
+            wheel();
+            await nextTurn;
+            await Promise.all([motion,...shadows].map(a=>a.ready));
+            return { alwaysVisible, stacked, turns:window.__book.page-first, speed, follow:motion.playbackRate,
+                shades:shadows.map(a=>a.playbackRate) };
+        });
+        assert.deepEqual(result,{alwaysVisible:true,stacked:true,turns:2,speed:1,follow:2,shades:[2,2]});
+        await page.waitForSelector('.ac-leaf.is-flying',{state:'detached'});
+        const visible = page.locator('.ac-leaf__face[data-reading] .ac-cf__rays');
+        assert.ok(await visible.count()>0);
+        assert.ok(await visible.first().isVisible());
+        assert.equal(await page.locator('.ac-leaf.is-trailing,.ac-leaf[data-rest]').count(),0);
+        assert.deepEqual(errors,[]);
+    } finally {
+        await page.close();
+    }
+});

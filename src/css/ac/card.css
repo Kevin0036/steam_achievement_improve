@@ -266,10 +266,26 @@
     animation: ac-twinkle 3.6s ease-in-out infinite;
 }
 
-.ac-leaf:not([data-visible]) .ac-cf__spark,
-.ac-book[data-turning] .ac-cf__spark,
-.ac-leaf.is-flying .ac-cf__spark {
+/* 翻页时停在当前亮度和相位，落页继续。不能隐藏整层或重启动画。 */
+.ac-leaf:not([data-show-front]) > .ac-leaf__face--front .ac-cf__spark,
+.ac-leaf:not([data-show-back]) > .ac-leaf__face--back .ac-cf__spark,
+.ac-book:is([data-turning], [data-riffle]) .ac-leaf .ac-cf__spark {
     animation-play-state: paused;
+}
+
+/* 遮住的面只留静态星点，避免给几百颗不可见的星星保留动画层。 */
+.ac-leaf .ac-cf__sparkles[data-dust-seed] .ac-cf__spark,
+.ac-leaf:not(.is-flying, .is-turning, [data-rest], [data-show-front]) > .ac-leaf__face--front .ac-cf__spark,
+.ac-leaf:not(.is-flying, .is-turning, [data-rest], [data-show-back]) > .ac-leaf__face--back .ac-cf__spark {
+    animation-name: none;
+}
+
+.ac-cf__dust-print {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    opacity: 0.32;
 }
 
 /* 细碎星点：很淡，压在文字上也不抢 */

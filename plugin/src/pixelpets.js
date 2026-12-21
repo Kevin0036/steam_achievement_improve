@@ -661,17 +661,21 @@ function buildLayers(actor, pose, tick, opts = {}) {
             tail = TAIL.curl;
         }
     } else if (pose === 'wow') {
-        eyes = eyesSet.wide;
-        detail = L(7, 5, ['oo', 'oo']);
+        // 跳马与碰撞：先眯眼一缩，再仰头看，最后松一口气。
+        const flinch = lt < 2;
+        const relieved = lt >= 7;
+        eyes = flinch ? eyesSet.squint : relieved ? eyesSet.happy : eyesSet.up;
+        blush = L(3, (isCat ? 6 : 5) + (flinch ? 1 : 0), ['pp......pp']);
+        if (!flinch && !relieved) detail = L(7, isCat ? 5 : 4, ['rr', 'pp']);
         if (isCat) {
-            body = BODY.catTall;
-            ears = EARS.tall;
-            paws = PAWS.up;
-            tail = TAIL.puff;
-        } else {
-            body = BODY.crabTall;
-            clawL = CLAWS.upL;
-            clawR = CLAWS.upR;
+            body = flinch ? BODY.catSquash : relieved ? BODY.catStand : BODY.catTall;
+            ears = flinch ? EARS.squash : relieved ? EARS.stand : EARS.tall;
+            paws = flinch ? PAWS.cheer : relieved ? null : PAWS.up;
+            tail = relieved ? TAIL.sway : TAIL.puff;
+        } else if (!relieved) {
+            body = flinch ? BODY.crabSquash : BODY.crabTall;
+            clawL = flinch ? CLAWS.openL : CLAWS.upL;
+            clawR = flinch ? CLAWS.openR : CLAWS.upR;
         }
     } else if (pose === 'startled') {
         // 第四戳：一缩、捧脸，落地再偷偷睁眼。跳马和碰撞沿用 wow。

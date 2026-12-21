@@ -19,7 +19,7 @@
  * 排版后再裁切，保证和屏幕上看到的比例完全一致。
  */
 
-import { BIG_SPARKS, createCardBack, createCardFront, formatCardDate } from './cardview.js';
+import { BIG_SPARKS, createCardBack, createCardFront, formatCardDate, frontArtUrls } from './cardview.js';
 import { createBadgeStamp, createTicketStub, isYearKey, normalizeSelection, yearKeyOf } from './yearpages.js';
 import { getTone, toneToCss } from './tone.js';
 import { loadBadge } from './badges.js';
@@ -1170,7 +1170,7 @@ async function renderCard(ctx, card, serial, tone) {
         });
         root.append(cardEl);
 
-        cardEl.append(createCardFront(doc, card, { owner }));
+        cardEl.append(createCardFront(doc, card, { owner, hiRes: true }));
         const front = cardEl.querySelector('.ac-cf');
         if (tone && front) front.style.setProperty('--ac-tone', toneToCss(tone));
         // 去掉卡边的高光/投影线：印刷出血要与卡边连成一片，不能出现裁切线
@@ -1228,7 +1228,7 @@ async function renderFoil(ctx, card) {
             style: `position:absolute;left:${BLEED}px;top:${BLEED}px;width:${size.trimW}px;`,
         });
         root.append(cardEl);
-        cardEl.append(createCardFront(doc, card, { owner }));
+        cardEl.append(createCardFront(doc, card, { owner, hiRes: true }));
         const canvas = await buildFoil(doc, root, size);
         await ctx.addFile(`${STR.export.folderCards}/${STR.export.foil}.png`, await pngFile(doc.defaultView, canvas));
         canvas.width = 0;
@@ -1347,7 +1347,7 @@ export async function buildExportZip({
         await pool(ordered, 3, async ({ card }) => {
             if (cancelled()) return;
             await prepareCard(doc, card);
-            const tone = await getTone(doc, card.appid, card.art?.hero ?? [], 1.25);
+            const tone = await getTone(doc, card.appid, frontArtUrls(card.art), 1.25);
             if (tone) tones.set(card.appid, tone);
         });
     }

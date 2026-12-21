@@ -154,6 +154,56 @@ await test('cover loading bypasses the Steam callback that overwrites unloaded c
     await waitFor(() => store.getState().cards.every(c => c.art.hero[0].includes(`/hero${c.appid}/library_hero.jpg`)));
     assert.deepEqual([...disk], before); assert.equal(subscriptions, 0);
 });
+await test('native Steam strHeroURL works on first load and when a hash changes', async () => {
+    seedDates(); installRpc(); store.setDatesEnabled(false);
+    const path = '96320c44935e613367019cc8827f5e660b943451/library_hero.jpg';
+    const updated = '4c6d5d90ca6b40afac3e5d784aff2cc61749e490/library_hero.jpg';
+    const base = 'https://steamloopback.host/clientassets/libraryhero/';
+    const first = () => store.getState().cards.find(c=>c.appid===9001);
+    globalThis.opener.appDetailsStore = { GetAppDetails:()=>null };
+    globalThis.opener.SteamClient.Apps.RegisterForAppDetails = (id,cb) => {
+        const timer = setTimeout(()=>cb({libraryAssets:{strHeroURL:base+id+'/'+path,strHeaderImage:'library_header.jpg'}}),5);
+        return {unregister(){clearTimeout(timer)}};
+    };
+    await store.load();
+    await waitFor(()=>first()?.art.hero[0].includes('/assets/9001/'+path));
+    assert.ok(first().art.hero.some(u=>u.includes('/store_item_assets/steam/apps/9001/'+path)));
+    const api = await import(moduleUrl('datasource.js'));
+    const fake = strHeroURL => { opener.appDetailsStore.GetAppDetails = () => ({libraryAssets:{strHeroURL}}); };
+    for (const bad of [base+'123/'+path,base+'9001/library_hero_blur.jpg',base+'9001/../library_hero.jpg',
+        'https://example.org/clientassets/libraryhero/9001/'+path,base+'9001/library_capsule.jpg']) {
+        fake(bad);
+        assert.equal(api.getLibraryAssets(9001)?.strHeroImage,undefined);
+    }
+    fake(base+'9001/library_hero.jpg');
+    assert.equal(api.getLibraryAssets(9001).strHeroImage,'library_hero.jpg');
+    fake(base+'9001/'+updated+'?c=45');
+    await store.load();
+    assert.ok(first().art.hero[0].includes(updated));
+});
+await test('incomplete Steam details must not hide a hash-based Hero or erase it on reopening', async () => {
+    seedDates(); installRpc(); store.setDatesEnabled(false);
+    const file = '0b2e119f292fa34eb765f05684715f3a8cb5812e/library_hero.jpg';
+    const first = () => store.getState().cards.find(c=>c.appid===9001);
+    globalThis.opener.appDetailsStore = {
+        GetAppDetails: () => ({libraryAssets:{strHeaderImage:'library_header.jpg'}}),
+    };
+    globalThis.opener.SteamClient.Apps.RegisterForAppDetails = (id,callback) => {
+        const timer = setTimeout(()=>callback({libraryAssets:{strHeroImage:file}}),10);
+        return { unregister(){clearTimeout(timer);} };
+    };
+    await store.load();
+    await waitFor(()=>first()?.art.hero[0].includes(file));
+    store.pause();
+    delete globalThis.opener.SteamClient.Apps.RegisterForAppDetails;
+    await store.load();
+    await new Promise(r=>setTimeout(r,40));
+    assert.ok(first().art.hero[0].includes(file),'上次已知的地址应保留');
+    const nextFile = 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/library_hero.jpg';
+    globalThis.opener.appDetailsStore.GetAppDetails = () => ({libraryAssets:{strHeroImage:nextFile}});
+    await store.load();
+    assert.ok(first().art.hero[0].includes(nextFile),'Steam 提供的新地址必须优先');
+});
 await test('leaving discards a late RPC response and releases cover subscriptions', async () => {
     let deliver;
     const service = installRpc(), get = service.GetGameAchievements;

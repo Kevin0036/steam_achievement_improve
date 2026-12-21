@@ -773,3 +773,75 @@ test('最新优先四卡双侧固定袋口，抽出中 Esc 可沿原路撤回，
         assert.equal(await source.evaluate(el => document.activeElement === el), true);
     }
 });
+
+test('检视收起后滚轮翻页不反复写入焦点，静止时只让摊开的卡片闪烁', async t => {
+    const page = await cardpack(t, 'at=18&perPage=4');
+    const card = activeCard(page);
+    await card.focus();
+    await page.keyboard.press('Enter');
+    await waitInspectReady(page);
+    await closeViaEsc(page);
+    assert.ok(await card.evaluate(el => el === document.activeElement));
+    const during = await page.evaluate(() => {
+        const pages = document.querySelector('.ac-book__pages');
+        const before = window.__book.page;
+        const observer = new MutationObserver(() => {});
+        observer.observe(pages, { subtree: true, attributes: true, attributeFilter: ['tabindex'], attributeOldValue: true });
+        pages.dispatchEvent(new WheelEvent('wheel', { deltaY: 100, bubbles: true, cancelable: true }));
+        const repeated = observer.takeRecords().filter(r => r.oldValue === r.target.getAttribute('tabindex')).length;
+        observer.disconnect();
+        const animations = pages.getAnimations({ subtree: true }).filter(a => a.animationName?.startsWith('ac-twinkle'));
+        return { turns: window.__book.page - before, repeated, twinkles: animations.filter(a=>a.playState !== "paused").length,
+            staleFocus: !!document.activeElement.closest('.ac-card[tabindex="-1"]') };
+    });
+    assert.deepEqual(during, { turns: 1, repeated: 0, twinkles: 0, staleFocus: false });
+    await page.waitForSelector('.ac-leaf.is-flying', { state: 'detached' });
+    const rest = await page.evaluate(() => {
+        const stars = [...document.querySelectorAll('.ac-leaf .ac-cf__spark')].filter(n => n.getAnimations().length);
+        return { active: stars.length, hidden: stars.filter(n => n.closest('.ac-card').tabIndex !== 0).length };
+    });
+    assert.ok(rest.active > 0);
+    assert.equal(rest.hidden, 0);
+    assert.ok(await page.evaluate(() => document.activeElement.matches('.ac-leaf[data-visible] .ac-card[tabindex="0"]')));
+});
+
+test('检视星光：长按拖出和键盘抽出、翻回正面时大小星继续闪烁，书页暂停', async t => {
+    const page = await cardpack(t, 'at=12&perPage=4');
+    async function checkStars() {
+        const result = await page.evaluate(async () => {
+            const front = document.querySelector('.ac-inspect__face--front');
+            const stars = ['.ac-cf__spark:not(.ac-cf__spark--dust)', '.ac-cf__spark--dust']
+                .map(selector => front.querySelector(selector));
+            const sample = () => stars.map(star => star.getAnimations()[0]?.currentTime);
+            const before = sample();
+            await new Promise(resolve => setTimeout(resolve, 200));
+            const after = sample();
+            return {
+                state: stars.map(star => getComputedStyle(star).animationPlayState),
+                advanced: after.map((time, i) => time > before[i]),
+                background: [...document.querySelectorAll('.ac-leaf .ac-cf__spark')]
+                    .some(star => star.getAnimations().some(a => a.playState === 'running')),
+            };
+        });
+        assert.deepEqual(result, { state: ['running', 'running'], advanced: [true, true], background: false });
+    }
+    const card = activeCard(page);
+    const { x, y } = await safeCardPoint(card);
+    await page.mouse.move(x, y);
+    await page.mouse.down();
+    await page.waitForTimeout(500);
+    await page.mouse.move(x, y - 35, { steps: 6 });
+    await page.mouse.up();
+    await waitInspectReady(page);
+    await checkStars();
+    for (const side of ['back', 'front']) {
+        await page.keyboard.press('f');
+        await page.waitForSelector(`.ac-inspect__rotor[data-side="${side}"]`, { timeout: 3000 });
+    }
+    await checkStars();
+    await closeViaEsc(page);
+    await card.press('Enter');
+    await waitInspectReady(page);
+    await checkStars();
+    await closeViaEsc(page);
+});

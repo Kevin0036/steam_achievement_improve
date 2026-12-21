@@ -524,11 +524,25 @@ export function getOverview(appid) {
     }
 }
 
+// 当前 Steam 的详情接口把主视觉放在 strHeroURL，旧版使用相对路径 strHeroImage。
+// 只提取本游戏的官方文件名和目录，让本机缓存和 CDN 使用同一份资源。
+function normalizeLibraryAssets(appid, assets) {
+    const url = assets?.strHeroURL;
+    if (typeof url !== 'string') return assets ?? null;
+    const path = url.split(/[?#]/, 1)[0];
+    const prefix = '/clientassets/libraryhero/' + Number(appid) + '/';
+    const base = path.startsWith(prefix) ? prefix : 'https://steamloopback.host' + prefix;
+    if (!path.startsWith(base)) return assets;
+    const file = path.slice(base.length);
+    if (!/^(?:[a-f0-9]{40}\/)?library_hero(?:_(?!blur)[a-z0-9-]+)*\.(?:jpe?g|png|webp|avif)$/i.test(file)) return assets;
+    return { ...assets, strHeroImage: file };
+}
+
 /** Steam's cached library artwork paths, such as `hash/library_hero.jpg`. */
 export function getLibraryAssets(appid) {
     const store = getAppDetailsStore();
     try {
-        return store?.GetAppDetails?.(appid)?.libraryAssets ?? null;
+        return normalizeLibraryAssets(appid, store?.GetAppDetails?.(appid)?.libraryAssets);
     } catch {
         return null;
     }
@@ -594,7 +608,7 @@ export function getCustomArt(overview) {
 /** Read native details directly: the Steam store callback can overwrite unloaded disk caches. */
 export async function requestLibraryAssets(appid, { signal } = {}) {
     const existing = getLibraryAssets(appid);
-    if (existing || signal?.aborted) return existing;
+    if (existing?.strHeroImage || signal?.aborted) return existing;
     const register = getSteamClientMethod('Apps.RegisterForAppDetails');
     if (!register) return null;
 
@@ -602,7 +616,7 @@ export async function requestLibraryAssets(appid, { signal } = {}) {
     try {
         return await withTimeout(new Promise((resolve) => {
             subscription = register(Number(appid), (details) => {
-                if (details?.libraryAssets) resolve(details.libraryAssets);
+                if (details?.libraryAssets) resolve(normalizeLibraryAssets(appid, details.libraryAssets));
             });
         }), TIMEOUT_MS, `LibraryAssets(${appid})`, signal);
     } catch (err) {

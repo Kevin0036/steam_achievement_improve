@@ -456,6 +456,54 @@ test('看过旧版文字引导的人升级后再看一次，看过新版的不�
     await page.context().close();
 });
 
+test('检视提示只给升级账号，在可操作时出现，确认或关闭后跨重载不重复', async t => {
+    const page = await browser.newPage();
+    t.after(() => page.close());
+    const url = BASE + '/preview/cardpack.html?owner=Player&binding=sequential&at=12';
+    await page.goto(url, { waitUntil: 'domcontentloaded' });
+    await page.waitForSelector('.ac-leaf[data-visible] .ac-card[tabindex="0"]');
+    const notice = page.locator('#ac-inspect-notice-title');
+    const start = scope => page.evaluate(async scope => {
+        const cache = await import('/theme/src/js/ac/cache.js');
+        const guide = await import('/theme/src/js/ac/onboarding.js');
+        cache.setAccountScope(scope);
+        window.stopNotice = guide.waitForInspectNotice(document.querySelector('.ac-album'), () => {});
+        return Boolean(window.stopNotice);
+    }, scope);
+    await page.evaluate(async () => {
+        const cache = await import('/theme/src/js/ac/cache.js');
+        const guide = await import('/theme/src/js/ac/onboarding.js');
+        for (const account of ['a', 'b']) {
+            cache.setAccountScope(account);
+            localStorage.setItem(cache.CACHE_KEYS.KEY_SHELVED, JSON.stringify({ version: 1, appids: [1] }));
+        }
+        cache.setAccountScope('fresh');
+        cache.writeShelved([1]);
+        guide.markOnboardingSeen();
+        document.querySelector('.ac-book').setAttribute('data-turning', 'forward');
+    });
+    assert.equal(await start(null), false);
+    assert.equal(await start('fresh'), false);
+    assert.equal(await start('a'), true);
+    await page.waitForTimeout(1100);
+    assert.equal(await notice.count(), 0);
+    await page.evaluate(() => document.querySelector('.ac-book').removeAttribute('data-turning'));
+    await notice.waitFor({ timeout: 3000 });
+    assert.match(await page.locator('.ac-onboarding__desc').innerText(), /长按.*拖出卡槽/);
+    await page.evaluate(() => window.stopNotice());
+    assert.equal(await start('a'), true, '程序卸载不算确认');
+    await page.click('.ac-onboarding__next', { timeout: 3000 });
+    await page.reload({ waitUntil: 'domcontentloaded' });
+    await page.waitForSelector('.ac-album');
+    assert.equal(await start('a'), false);
+    assert.equal(await start('b'), true);
+    await notice.waitFor({ timeout: 3000 });
+    await page.keyboard.press('Escape');
+    assert.equal(await notice.count(), 0);
+    assert.equal(await start('b'), false);
+    assert.equal(await start('a'), false);
+});
+
 test('减少动态效果时不做过渡和脉冲', async () => {
     const { page } = await openGuide('binding=sequential', { width: 1280, height: 800 }, { reducedMotion: 'reduce' });
     const before = await geometry(page);

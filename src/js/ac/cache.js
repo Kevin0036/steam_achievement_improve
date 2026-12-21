@@ -40,6 +40,7 @@ const NS = 'ac';
 const KEY_STATE = `${NS}:v${CACHE_VERSION}:state`;
 const KEY_DATES = `${NS}:v${CACHE_VERSION}:completed`;
 const KEY_SHELVED = `${NS}:v${CACHE_VERSION}:shelved`;
+const KEY_INSPECT_NOTICE = `${NS}:v${CACHE_VERSION}:notice:inspect`;
 const KEY_ORDER = `${NS}:v${CACHE_VERSION}:order`;
 const KEY_POSITION = `${NS}:v${CACHE_VERSION}:position`;
 const KEY_YEAR_SELECTIONS = `${NS}:v${CACHE_VERSION}:yearpages`;
@@ -332,7 +333,17 @@ export function readShelved() {
 }
 
 export function writeShelved(appids) {
+    // 首次建册的账号在新手引导里学检视。旧版已有入册记录的账号才需要单独提示。
+    if (accountScope && !readShelved()) markInspectNoticeSeen(accountScope);
     writeJson(KEY_SHELVED, { appids: [...appids] });
+}
+
+export function pendingInspectNotice() {
+    return accountScope && !readJson(KEY_INSPECT_NOTICE) && readShelved() ? accountScope : null;
+}
+
+export function markInspectNoticeSeen(scope) {
+    if (scope && scope === accountScope) writeJson(KEY_INSPECT_NOTICE, { seen: true });
 }
 
 /* ── 成就集合的成绩单 ───────────────────────────────────────────────────── */

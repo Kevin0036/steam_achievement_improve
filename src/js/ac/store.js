@@ -74,6 +74,8 @@ let failures = new Map();
 function cooling(kind, card) {
     const entry = failures.get(`${kind}:${card.appid}`);
     // 旧版没尝试用同一份成就表补缺，升级后允许复查一次；新结果继续按原周期冷却。
+    // 旧版把只有 strHeroURL 的正常响应当成缺图，升级后立即重查。
+    if (kind === 'art' && entry?.reason === 'request-unavailable') return false;
     if (entry?.reason === 'partial-global-percentages') return false;
     return entry?.total === card.total && entry.retryAt > Date.now();
 }
@@ -317,6 +319,24 @@ function assemble() {
         return { status, cards: [], unknownApps: [], noCacheCount: 0 };
     }
 
+    // Steam 详情可能只给了横幅。后台补齐之前沿用同一游戏上次的 Hero 目录，
+    // 不复用自定义图、其他游戏的地址或旧的缓存版本号。
+    const assetsFor = appid => {
+        const assets = data.getLibraryAssets(appid);
+        if (assets?.strHeroImage) return assets;
+        const prefix = '/assets/' + appid + '/';
+        const previous = findCard(appid);
+        const urls = previous?.art?.hero;
+        if (previous?.source === 'external' || !Array.isArray(urls)) return assets;
+        for (const url of urls) {
+            if (typeof url !== 'string' || !url.startsWith(prefix)) continue;
+            const path = url.slice(prefix.length).split('?')[0];
+            if (/^[a-f0-9]{40}\/library_hero(?:_[a-z0-9-]+)*\.(?:jpe?g|png|webp)$/i.test(path)) {
+                return { ...assets, strHeroImage: path };
+            }
+        }
+        return assets;
+    };
     const libraryApps = data.listLibraryApps();
     const catalogue = buildCatalogueIndex(libraryApps.map((a) => a.appid));
     const extras = cache.readExtras(data.getAccountFingerprint());
@@ -360,7 +380,7 @@ function assemble() {
             buildCard({
                 appid,
                 overview,
-                libraryAssets: data.getLibraryAssets(appid),
+                libraryAssets: assetsFor(appid),
                 customArt: data.getCustomArt(overview),
                 progress,
                 completedAt: null, // 稍后由日期补全流程填
@@ -387,7 +407,7 @@ function assemble() {
             buildCard({
                 appid,
                 overview,
-                libraryAssets: data.getLibraryAssets(appid),
+                libraryAssets: assetsFor(appid),
                 customArt: data.getCustomArt(overview),
                 progress,
                 completedAt: null,
@@ -408,7 +428,7 @@ function assemble() {
         const card = buildCard({
             appid,
             overview,
-            libraryAssets: data.getLibraryAssets(appid),
+            libraryAssets: assetsFor(appid),
             customArt: data.getCustomArt(overview),
             progress,
             completedAt: null,
@@ -1304,20 +1324,25 @@ function startCachedMetadata(cards, dates, isCurrent) {
                 await sleep(0);
                 if (!active()) return;
             }
-            const existing = data.getLibraryAssets(card.appid);
+            const details = data.getLibraryAssets(card.appid);
+            const existing = details?.strHeroImage ? details : null;
             if (!existing && cooling('art', card)) continue;
             if (!existing) requests++;
             const assets = existing ?? await data.requestLibraryAssets(card.appid, { signal });
             if (!active()) return;
-            if (!assets) {
-                recordFailure('art', card, 'request-unavailable', ERROR_COOLDOWN_MS);
+            if (!assets?.strHeroImage) {
+                recordFailure('art', card, 'hero-path-unavailable', ERROR_COOLDOWN_MS);
                 continue;
             }
             clearFailure('art', card.appid);
             const overview = data.getOverview(card.appid);
             const art = buildArt(card.appid, overview, assets, data.getCustomArt(overview));
             const current = findCard(card.appid);
-            if (current && !sameArt(current.art, art)) patchCard(card.appid, { art });
+            if (current && !sameArt(current.art, art)) {
+                patchCard(card.appid, { art });
+                // 写入队列会合并，提前关册也会在 pause() 一并保存已补齐的目录。
+                cache.writeState(state.cards);
+            }
         }
         if (active()) {
             cache.writeState(state.cards);

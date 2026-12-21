@@ -13,7 +13,7 @@ function harness({ binding = 'newest', running = false, options: extraOptions = 
     let state = { phase: 'ready', cards: [{ appid: 1, name: 'A', completedAt: 2023 }, { appid: 2, name: 'B', completedAt: 2024 }],
         dates: { running, unavailable: new Set() }, intro: { appids: [], ready: false }, upgrade: { changes: [] }, manualRevision: 0, owner: {} };
     let hooks = [], cursor = 0, effects = [], listener, yearReads = 0, sorts = 0, classes = [];
-    const books = [], introduced = [], upgraded = [];
+    const books = [], introduced = [], upgraded = [], notices = [];
     const options = { '卡册装订方式': binding, '年份特殊页': '开启', ...extraOptions };
     const listeners = new Map(), dispatched = [];
     const win = { addEventListener(type, fn) { listeners.set(type, fn); }, removeEventListener() {}, dispatchEvent(event) { dispatched.push(event.type); },
@@ -49,13 +49,14 @@ function harness({ binding = 'newest', running = false, options: extraOptions = 
             upgrade(cards, changes) { this.cards = cards.slice(); this.upgrades.push(changes.map(c => c.appid)); return new Promise(resolve => { this.completeUpgrade = resolve; }); } }; books.push(book); return book; },
         openExportDialog() {}, openHiddenCardsDialog() {}, markOnboardingSeen() { seenGuide = true; }, shouldShowOnboarding: () => !seenGuide, showOnboarding() { return { destroy() {} }; },
         markTreeNoticeSeen() {}, shouldShowTreeNotice: () => false, showTreeNotice() {},
+        waitForInspectNotice(_host, change) { notices.push(change); },
         readReading: () => ({ ...reading }), applyBadgeLine() {}, TREE_FEATURE: treeFeature, openReadingSettings() {},
         yearKeyOf: card => { yearReads++; return card.completedAt; },
         sortCards: cards => { sorts++; return [...cards].sort((a, b) => (b.completedAt ?? 0) - (a.completedAt ?? 0)); },
         createCardView, createYearSnapshot, sameYearSnapshot, cardBeforeUpgrade, stripCustomArt, tagged: () => ({ log() {} }), STR };
     const Page = new Function(...Object.keys(deps), source + '\nreturn Page;')(...Object.values(deps));
     function render(patch = {}) { state = { ...state, ...patch }; listener?.(); cursor = 0; effects = []; classes = []; Page(); for (const effect of effects) effect(); }
-    return { render, books, introduced, upgraded, dispatched, setOptions: patch => Object.assign(options, patch), get state() { return state; },
+    return { render, books, introduced, upgraded, dispatched, notices, setOptions: patch => Object.assign(options, patch), get state() { return state; },
         notify: detail => listeners.get('ac:update-notice')?.({ detail }), opens: () => dispatched.filter(type => type === 'ac:update-open').length,
         reads: () => yearReads, sorts: () => sorts, classes: () => classes };
 }
@@ -86,6 +87,26 @@ test('the fill-in button only counts undated cards that are known to be unavaila
     assert.ok(h.classes().includes('ac-date-open'));
     h.render({ cards: [{ ...cards[0], source: 'external' }, cards[1]], dates: { ...h.state.dates, unavailable: new Set([1]) } });
     assert.equal(h.classes().includes('ac-date-open'), false, '别的账号的只读卡不能在这里补');
+});
+
+test('检视提示等引导、同步与入册完成，更新弹窗等检视提示关闭', () => {
+    const fresh = harness({ guideDue: true });
+    fresh.render();
+    assert.equal(fresh.notices.length, 0);
+    const h = harness();
+    h.render({ fromCache: true });
+    h.render({ fromCache: false, syncing: true });
+    h.render({ syncing: false, intro: { appids: [2], ready: false } });
+    assert.equal(h.notices.length, 0);
+    h.render({ intro: { appids: [], ready: false } });
+    assert.equal(h.notices.length, 1);
+    h.notices[0](true);
+    h.notify({ latest: '1.3.0', prompt: true });
+    h.render();
+    assert.equal(h.opens(), 0);
+    h.notices[0](false);
+    h.render();
+    assert.equal(h.opens(), 1);
 });
 
 test('update prompt waits for the new-card intro, then opens once', () => {

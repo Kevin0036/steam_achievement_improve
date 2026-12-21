@@ -40,7 +40,7 @@
 
 import STR from './strings.js';
 import { inspectCard, watchPull } from './inspect.js';
-import { artImage, createCardBack, createCardFront, createCardStats, createSetsRule, formatSerial, formatSerialRange, setCardStats } from './cardview.js';
+import { artImage, createCardBack, createCardFront, createCardStats, createSetsRule, formatSerial, formatSerialRange, frontArtUrls, setCardStats, startPageSparkles } from './cardview.js';
 import { applyCoverEdit, flushCoverEdits, getBack, getFront, resetCover, setBack, setCoverOverrides, setFront } from './coveredit.js';
 import { getTone, peekTone, toneToCss } from './tone.js';
 import { createYearPage, normalizeSelection, openYearPicker, yearKeyOf, yearLabel } from './yearpages.js';
@@ -566,7 +566,7 @@ export function createBook(container, { cards, owner = {}, perPage: requestedPer
      * 最新优先：front 落在左页（封面）、back 落在右页（完整卡面）；
      * 顺序入册正好相反。年份页拆分叶时两面可以是不同的 view。
      */
-    function buildCard(i, side, view, lite = false) {
+    function buildCard(i, side, view, lite = false, printDust = false) {
         const card = list[i];
         const faceUp = view === 'full';
         const node = el(doc, 'div', 'ac-card', {
@@ -580,7 +580,7 @@ export function createBook(container, { cards, owner = {}, perPage: requestedPer
             'aria-label': faceUp ? STR.card.front(card.name) : STR.card.back(card.name),
         });
         const tilt = el(doc, 'div', 'ac-card__tilt');
-        tilt.append(faceUp ? createCardFront(doc, card, { owner, lite }) : createCardBack(doc, card, { lite }));
+        tilt.append(faceUp ? createCardFront(doc, card, { owner, lite, printDust }) : createCardBack(doc, card, { lite }));
         if (!lite) node.append(el(doc, 'div', 'ac-card__shadow', { 'aria-hidden': 'true' }));
         node.append(tilt);
         return node;
@@ -627,7 +627,7 @@ export function createBook(container, { cards, owner = {}, perPage: requestedPer
         });
     }
 
-    function fillFace(face, spec, side, lite = false) {
+    function fillFace(face, spec, side, lite = false, printDust = false) {
         paper(face);
         if (spec.kind === 'blank') {
             face.classList.add('ac-page--blank');
@@ -700,7 +700,7 @@ export function createBook(container, { cards, owner = {}, perPage: requestedPer
             const index = page.cards[s];
             if (index != null) {
                 slot.dataset.index = String(index);
-                slot.append(buildCard(index, side, spec.view, lite));
+                slot.append(buildCard(index, side, spec.view, lite, printDust));
                 // 待入册的卡单独藏起来（一页里其余已入册的卡照常显示）
                 if (hidden.has(list[index].appid)) slot.setAttribute('data-incoming', '');
             } else {
@@ -727,7 +727,8 @@ export function createBook(container, { cards, owner = {}, perPage: requestedPer
     function buildFace(leafIndex, side, lite = false) {
         const spec = faceSpec(leafIndex, side);
         const face = el(doc, 'div', `ac-leaf__face ac-leaf__face--${side} ac-page ac-page--${pageSideOf(side)}`);
-        fillFace(face, spec, side, lite);
+        const reading = !flight && leafIndex === (side === 'front' ? k : k - 1);
+        fillFace(face, spec, side, lite, !reading);
         return face;
     }
 
@@ -740,7 +741,7 @@ export function createBook(container, { cards, owner = {}, perPage: requestedPer
     }
 
     function applyTone(root, card) {
-        getTone(doc, card.appid, card.art?.hero ?? [], ART_VISIBLE_RATIO).then((tone) => {
+        getTone(doc, card.appid, frontArtUrls(card.art), ART_VISIBLE_RATIO).then((tone) => {
             if (tone && !disposed) root.querySelector('.ac-cf')?.style.setProperty('--ac-tone', toneToCss(tone));
         });
     }
@@ -750,23 +751,57 @@ export function createBook(container, { cards, owner = {}, perPage: requestedPer
         const leaf = el(doc, 'div', 'ac-leaf', { 'data-index': String(leafIndex) });
         leaf.append(buildFace(leafIndex, 'front', lite), buildFace(leafIndex, 'back', lite));
 
-        // 卡面底色：每张卡各取各的（异步，取到之前用默认底色）
-        // 封面和完整卡面同在一叶的两面，两面都取一次
-        for (const face of leaf.querySelectorAll('.ac-leaf__face')) {
-            for (const slot of face.querySelectorAll('.ac-slot[data-index]')) {
-                const card = list[Number(slot.dataset.index)];
-                if (!lite) {
-                    applyTone(slot, card);
-                    continue;
-                }
-                const tone = peekTone(card.appid, card.art?.hero);
-                if (tone) slot.querySelector('.ac-cf')?.style.setProperty('--ac-tone', toneToCss(tone));
+        // 只有正面需要底色。滚动中先读缓存，落页后才补采样。
+        for (const front of leaf.querySelectorAll('.ac-slot[data-index] .ac-cf')) {
+            const slot = front.closest('.ac-slot');
+            const card = list[Number(slot.dataset.index)];
+            if (!lite && !flight) {
+                applyTone(slot, card);
+                continue;
             }
+            const tone = peekTone(card.appid, frontArtUrls(card.art));
+            if (tone) front.style.setProperty('--ac-tone', toneToCss(tone));
+            else if (!lite) front.dataset.pendingTone = '';
         }
         return leaf;
     }
 
     /* ── 布局：维护可见窗口内的叶，设置叠放次序 ─────────────────────────── */
+
+    // 滚动时下一叶已在窗口内。再远一叶留给空闲时间准备，避免和起翻在同一帧创建。
+    let warmup = null;
+    const useIdle = !!(win.requestIdleCallback && win.cancelIdleCallback);
+    const stackOrder = i => 100 - (i < k ? k - 1 - i : i - k);
+
+    function cancelWarmup() {
+        if (warmup == null) return;
+        if (useIdle) win.cancelIdleCallback(warmup);
+        else win.clearTimeout(warmup);
+        warmup = null;
+    }
+
+    function attachLeaf(i) {
+        const leaf = buildLeaf(i);
+        leaves.set(i, leaf);
+        pages.append(leaf);
+        return leaf;
+    }
+
+    function warmLeaf(i) {
+        const run = flight;
+        const page = k;
+        const prepare = () => {
+            warmup = null;
+            if (disposed || flight !== run || page !== k || leaves.has(i)) return;
+            const leaf = attachLeaf(i);
+            leaf.toggleAttribute('data-turned', i < k);
+            leaf.style.zIndex = String(stackOrder(i));
+            for (const button of leaf.querySelectorAll('.ac-year button')) button.tabIndex = -1;
+        };
+        warmup = useIdle
+            ? win.requestIdleCallback(prepare, { timeout: 55 })
+            : win.setTimeout(prepare, 24);
+    }
 
     function layout() {
         const total = pageCount();
@@ -782,30 +817,45 @@ export function createBook(container, { cards, owner = {}, perPage: requestedPer
                 leaves.delete(i);
             }
         }
+        cancelWarmup();
+        const laterIndex = flight ? (flight.dir > 0 ? k + KEEP_AHEAD : k - 1 - KEEP_BEHIND) : -1;
         for (let i = lo; i <= hi; i += 1) {
-            if (!leaves.has(i)) {
-                const leaf = buildLeaf(i);
-                leaves.set(i, leaf);
-                pages.append(leaf);
-            }
+            if (leaves.has(i)) continue;
+            if (i === laterIndex) warmLeaf(i);
+            else attachLeaf(i);
         }
 
         for (const [i, leaf] of leaves) {
             const turned = i < k;
             leaf.toggleAttribute('data-turned', turned);
             // 左边一摞：第 k 叶在最上；右边一摞：第 k-1 叶在最上
-            if (!flying.has(leaf)) leaf.style.zIndex = String(turned ? 100 - (k - 1 - i) : 100 - (i - k));
+            if (!flying.has(leaf)) leaf.style.zIndex = String(stackOrder(i));
             const visible = i === k || i === k - 1;
             leaf.toggleAttribute('data-visible', visible);
             // 正面在第 k 叶、背面在第 k-1 叶露出来；年份页的盖章动画按这个触发
             leaf.toggleAttribute('data-show-front', i === k);
             leaf.toggleAttribute('data-show-back', i === k - 1);
+            // 一次只给正在阅读的两面开装饰层；连滚中间页不反复启停。
+            const front = leaf.firstElementChild;
+            const back = leaf.lastElementChild;
+            front.toggleAttribute('data-reading', !flight && i === k);
+            back.toggleAttribute('data-reading', !flight && i === k - 1);
+            if (!flight && visible) {
+                // 只在最终落页展开星点。刚翻走的卡保留原动画，按 CSS 暂停在原相位。
+                startPageSparkles(i === k ? front : back);
+                for (const node of leaf.querySelectorAll('.ac-cf[data-pending-tone]')) {
+                    delete node.dataset.pendingTone;
+                    const slot = node.closest('.ac-slot');
+                    applyTone(slot, list[Number(slot.dataset.index)]);
+                }
+            }
             if (i !== k) delete leaf.querySelector('.ac-leaf__face--front')?.dataset.quiet;
             if (i !== k - 1) delete leaf.querySelector('.ac-leaf__face--back')?.dataset.quiet;
             for (const card of leaf.querySelectorAll('.ac-card')) {
                 const active = (card.dataset.side === 'front' && i === k) || (card.dataset.side === 'back' && i === k - 1);
                 // 待入册的卡槽还是空的，别让键盘焦点落进去
-                card.tabIndex = active && !card.closest('.ac-slot[data-incoming]') ? 0 : -1;
+                const next = active && !card.closest('.ac-slot[data-incoming]') ? 0 : -1;
+                if (card.tabIndex !== next) card.tabIndex = next;
             }
         }
         syncYearFocus();
@@ -825,7 +875,10 @@ export function createBook(container, { cards, owner = {}, perPage: requestedPer
                 const face = leaf.querySelector(`.ac-leaf__face--${side}`);
                 if (!face) continue;
                 const active = (side === 'front' && i === k) || (side === 'back' && i === k - 1);
-                for (const button of face.querySelectorAll('.ac-year button')) button.tabIndex = active ? 0 : -1;
+                const next = active ? 0 : -1;
+                for (const button of face.querySelectorAll('.ac-year button')) {
+                    if (button.tabIndex !== next) button.tabIndex = next;
+                }
             }
         }
     }
@@ -1133,7 +1186,10 @@ export function createBook(container, { cards, owner = {}, perPage: requestedPer
                 }
                 // 反向：让空中的页赶紧落下，两个方向的页不能穿插着飞
                 if (flight && flight.dir !== wheelQueue[0]) {
-                    for (const anim of flight.anims) anim.playbackRate = 3;
+                    for (const [anim, shades] of flight.anims) {
+                        anim.updatePlaybackRate(3);
+                        for (const shade of shades) shade.updatePlaybackRate(3);
+                    }
                     await flight.done;
                     continue;
                 }
@@ -1153,29 +1209,43 @@ export function createBook(container, { cards, owner = {}, perPage: requestedPer
      * 一页飞起时的明暗：翻起的那一面渐暗，落下的那一面渐亮（和点击翻页同一个效果）。
      * 只留 backwards：叶子落定后还要继续用，阴影不能粘在上面。
      */
-    function lightLeaf(leaf, dir, options) {
+    function lightLeaf(leaf, dir, options, shadows) {
         const front = leaf.querySelector('.ac-leaf__face--front > .ac-page__shade');
         const back = leaf.querySelector('.ac-leaf__face--back > .ac-page__shade');
         const [rising, falling] = dir > 0 ? [front, back] : [back, front];
         const timing = { ...options, fill: 'backwards' };
-        if (rising) play(rising, [{ opacity: 0 }, { opacity: 0.2, offset: 0.4 }, { opacity: 0.9 }], timing);
-        if (falling) play(falling, [{ opacity: 0.9 }, { opacity: 0.35, offset: 0.55 }, { opacity: 0 }], timing);
+        if (rising) play(rising, [{ opacity: 0 }, { opacity: 0.2, offset: 0.4 }, { opacity: 0.9 }], timing, shadows);
+        if (falling) play(falling, [{ opacity: 0.9 }, { opacity: 0.35, offset: 0.55 }, { opacity: 0 }], timing, shadows);
     }
 
     function endFlight(run) {
         if (flight !== run) return;
+        leaves.get(run.rest)?.removeAttribute('data-rest');
         flight = null;
         delete book.dataset.riffle;
         busy = false;
         run.finish();
     }
 
+    function prepareTurn() {
+        // 检视收起后焦点还在原卡上。先移出将翻走的页面，避免改 tabIndex 时触发同步布局。
+        const focused = doc.activeElement;
+        const fromCard = pages.contains(focused) && focused.matches('.ac-card');
+        if (fromCard) album.focus({ preventScroll: true });
+        resetTilt();
+        return fromCard;
+    }
+
     /** 飞到一半要整册重排（日期补全、换卡）：直接停下，页码已经是对的 */
     function cancelFlight() {
         if (!flight) return;
         const run = flight;
-        for (const anim of run.anims) anim.cancel();
-        for (const leaf of flying) leaf.classList.remove('is-flying');
+        cancelWarmup();
+        for (const [anim, shades] of run.anims) {
+            anim.cancel();
+            for (const shade of shades) shade.cancel();
+        }
+        for (const leaf of flying) leaf.classList.remove('is-flying', 'is-trailing');
         flying.clear();
         endFlight(run);
         notifyPage();
@@ -1192,27 +1262,35 @@ export function createBook(container, { cards, owner = {}, perPage: requestedPer
         const index = dir > 0 ? k : k - 1;
         const leaf = leaves.get(index);
         if (!leaf) return false;
-        resetTilt();
+        const fromCard = prepareTurn();
 
         if (reduceMotion?.matches) {
             k += dir;
             layout();
-            notifyPage();
-            announcePosition();
+            afterTurn(fromCard && doc.activeElement === album);
             return true;
         }
 
         if (!flight) {
             let finish;
             const done = new Promise((resolve) => { finish = resolve; });
-            flight = { dir, order: 0, rest: dir > 0 ? k - 1 : k, anims: new Set(), done, finish };
+            flight = { dir, fromCard, order: 0, rest: dir > 0 ? k - 1 : k, anims: new Map(), done, finish };
             busy = true;
+            leaves.get(flight.rest)?.setAttribute('data-rest', '');
             book.dataset.riffle = '';
         }
         const run = flight;
+        // 后页已经跟上时，把前页缓慢收尾的阶段缩短。孤立滚动仍用完整时长。
+        for (const [motion, shades] of run.anims) {
+            if (motion.playbackRate !== 1) continue;
+            motion.updatePlaybackRate(2);
+            for (const shade of shades) shade.updatePlaybackRate(2);
+        }
         const order = run.order;
         run.order += 1;
 
+        // 第一叶保留完整反光。只简化有重叠的后续叶，落地或取消时恢复。
+        if (flying.size) leaf.classList.add('is-trailing');
         flying.add(leaf);
         leaf.classList.add('is-flying');
         // 书脊这一侧先起飞的压在上面，过了书脊反过来：后翻过去的压住先翻过去的
@@ -1227,7 +1305,8 @@ export function createBook(container, { cards, owner = {}, perPage: requestedPer
         const turned = sequential ? -180 : 180;
         // 起步就有速度：滚轮一动书页马上离开桌面，这是跟手感的来源
         const timing = { duration: WHEEL_FLIGHT_MS, easing: 'cubic-bezier(.2,.25,.2,1)' };
-        lightLeaf(leaf, dir, timing);
+        const shades = new Set();
+        lightLeaf(leaf, dir, timing, shades);
         const anim = leaf.animate(
             dir > 0
                 ? [{ transform: 'rotateY(0deg)' }, { transform: `rotateY(${turned}deg)` }]
@@ -1235,7 +1314,7 @@ export function createBook(container, { cards, owner = {}, perPage: requestedPer
             { ...timing, fill: 'both' },
         );
         animations.add(anim);
-        run.anims.add(anim);
+        run.anims.set(anim, shades);
         anim.finished
             .catch(() => {})
             .then(() => {
@@ -1243,14 +1322,30 @@ export function createBook(container, { cards, owner = {}, perPage: requestedPer
                 run.anims.delete(anim);
                 if (disposed || flight !== run) return;
                 flying.delete(leaf);
-                leaf.classList.remove('is-flying');
+                leaf.classList.remove('is-flying', 'is-trailing');
                 anim.cancel(); // 交回给 CSS：layout 已经按页码设好 data-turned
-                run.rest = index;
-                if (run.anims.size === 0) endFlight(run);
+                const previous = run.rest;
+                // 同一帧多个 finished 回调的先后顺序不影响落点。
+                if ((index - previous) * dir > 0) {
+                    leaves.get(previous)?.removeAttribute('data-rest');
+                    run.rest = index;
+                    if (run.anims.size) leaf.dataset.rest = '';
+                }
+                if (run.anims.size) {
+                    // 起飞时已按新页码排好窗口。中途落页只交接垫底页，避免全册再排一次。
+                    leaf.style.zIndex = String(stackOrder(index));
+                    const covered = run.rest === index ? previous : index;
+                    const floor = leaves.get(covered);
+                    if (floor && !flying.has(floor) && (covered < k - 1 - KEEP_BEHIND || covered > k + KEEP_AHEAD)) {
+                        floor.remove();
+                        leaves.delete(covered);
+                    }
+                    return;
+                }
+                endFlight(run);
                 layout();
-                if (flight) return;
-                notifyPage();
-                announcePosition();
+                // 连滚期间只在最终落页还焦，期间用户点了别处就不再抢回。
+                afterTurn(run.fromCard && doc.activeElement === album);
             });
         return true;
     }
@@ -1261,7 +1356,7 @@ export function createBook(container, { cards, owner = {}, perPage: requestedPer
         const leaf = leaves.get(i);
         if (!leaf) return Promise.resolve(false);
 
-        resetTilt();
+        prepareTurn();
         setTurnDuration(duration);
 
         if (reduceMotion?.matches) {
@@ -1425,7 +1520,7 @@ export function createBook(container, { cards, owner = {}, perPage: requestedPer
         const box = el(doc, 'div', 'ac-card');
         box.dataset.appid = String(appid);
         const tilt = el(doc, 'div', 'ac-card__tilt');
-        tilt.append(face === 'front' ? createCardFront(doc, card, { owner }) : createCardBack(doc, card));
+        tilt.append(face === 'front' ? createCardFront(doc, card, { owner, hiRes: true }) : createCardBack(doc, card));
         box.append(el(doc, 'div', 'ac-card__shadow', { 'aria-hidden': 'true' }), tilt);
         stage.append(box);
 
@@ -3395,6 +3490,7 @@ export function createBook(container, { cards, owner = {}, perPage: requestedPer
         destroy() {
             cancelInspection();
             disposed = true;
+            cancelWarmup();
             if (readOnly || coverOverrides) setCoverOverrides(null);
             cancelCoverHold();
             coverEditor?.close(false);

@@ -32,6 +32,7 @@ import {
     shouldShowTreeNotice,
     showOnboarding,
     showTreeNotice,
+    waitForInspectNotice,
 } from './onboarding.js';
 import { applyBadgeLine, readReading, TREE_FEATURE } from './reading.js';
 import { openReadingSettings } from './readingpanel.js';
@@ -498,6 +499,7 @@ export function Page({ onClose } = {}) {
     const [guideOpen, setGuideOpen] = React.useState(false);
     const [settingsOpen, setSettingsOpen] = React.useState(false);
     const [noticeOpen, setNoticeOpen] = React.useState(false);
+    const [inspectNoticeOpen, setInspectNoticeOpen] = React.useState(false);
     const [borrowOpen, setBorrowOpen] = React.useState(false);
     /** 插件版查到新版本时的提醒；主题版没有人发这个事件，一直是 null */
     const [updateNotice, setUpdateNotice] = React.useState(null);
@@ -616,8 +618,8 @@ export function Page({ onClose } = {}) {
             // 借阅室自己处理 Esc（关设置 / 关借来的册子 / 关房间）
             if (hostRef.current?.ownerDocument?.querySelector('.ac-borrow')) return;
             // 封面取景 / 新手引导开着时 Esc 只关这一层
-            if (hostRef.current?.querySelector('.ac-coveredit, .ac-onboarding')) return;
-            if (hostRef.current?.parentElement?.querySelector('.ac-guide')) return;
+            if (hostRef.current?.querySelector('.ac-coveredit, .ac-inspect')) return;
+            if (hostRef.current?.parentElement?.querySelector('.ac-guide, .ac-onboarding')) return;
             // 年份选择器开着时 Esc 只关选择器，不能把整个卡包一起关掉
             if (hostRef.current?.querySelector('.ac-year-picker')) return;
             // 月份足迹点开了一个月：Esc 只收起这个月
@@ -919,6 +921,7 @@ export function Page({ onClose } = {}) {
         if (!shouldShowOnboarding()) return undefined;
         const timer = window.setTimeout(() => {
             setGuideOpen(true);
+            cache.markInspectNoticeSeen(cache.pendingInspectNotice());
             markOnboardingSeen();
         }, 1200);
         return () => window.clearTimeout(timer);
@@ -1007,7 +1010,13 @@ export function Page({ onClose } = {}) {
     // 新版本弹窗让路：引导、入册动画和别的弹层都结束了才弹，工具条上的提醒一直都在。
     // 还没看过引导的新用户也要等，否则两层浮层会叠在一起。
     const guideDue = state.phase === 'ready' && state.cards.length > 0 && shouldShowOnboarding();
-    const updateWaits = guideDue || guideOpen || introPending || noticeOpen || dateOpen || exportOpen || settingsOpen || borrowOpen;
+    const dialogBusy = guideDue || guideOpen || introPending || noticeOpen || dateOpen || exportOpen || settingsOpen || borrowOpen;
+    const inspectReady = !dialogBusy && state.phase === 'ready' && state.cards.length > 0 && !state.fromCache && !state.syncing;
+    React.useEffect(() => {
+        if (!inspectReady || !hostRef.current) return undefined;
+        return waitForInspectNotice(hostRef.current, setInspectNoticeOpen);
+    }, [inspectReady]);
+    const updateWaits = dialogBusy || inspectNoticeOpen;
     React.useEffect(() => {
         if (updateNotice?.prompt && !updateWaits) openUpdate();
     }, [updateNotice, updateWaits, openUpdate]);

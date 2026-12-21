@@ -200,6 +200,15 @@ export const STR = {
         close: '关闭提示',
     },
 
+    inspectNotice: {
+        eyebrow: '收藏册小技巧',
+        title: '抽出卡片，单独检视',
+        desc: '用鼠标左键长按卡片，拖出卡槽即可放大检视。',
+        points: ['左右拖动卡片，或按 F 键翻面。', '按 Esc 或点击空白处，把卡片放回。'],
+        later: '知道了',
+        close: '关闭提示',
+    },
+
     /* ── 借阅室打不开时的报错卡片（borrowerror.js） ─────────────────────── */
     borrowError: {
         title: '借阅室没能打开',
@@ -428,7 +437,7 @@ export const STR = {
         tryHint: '动手试一下，也可以直接下一步',
         tryDone: '就是这样',
         steps: {
-            card: { title: '收藏卡', desc: '每款全成就的游戏，都会收成一张卡。' },
+            card: { title: '收藏卡', desc: '每款全成就的游戏，都会收成一张卡。长按鼠标左键，把卡片拖出卡槽就能单独检视。' },
             turn: { title: '翻页', desc: '滚动滚轮，或者点一下这一页。' },
             ribbon: { title: '书签', desc: '往下拉书签，直接翻到册子的另一端。' },
             cover: { title: '封面取景', desc: '在卡片上长按右键，调整封面露出的部分。' },
