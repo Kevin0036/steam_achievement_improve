@@ -214,7 +214,11 @@
     max-width: none;
     max-height: none;
     object-fit: cover;
-    transform: translate(calc(-50% + var(--ac-cover-x, 0%)), calc(-50% + var(--ac-cover-y, 0%)));
+    /* 图片可能从横版主视觉回退到竖图。百分比以当前图片为准，容器单位以取景框为准。 */
+    transform: translate(
+        clamp(calc(50cqw - 100%), calc(-50% + var(--ac-cover-x, 0%)), -50cqw),
+        clamp(calc(50cqh - 100%), calc(-50% + var(--ac-cover-y, 0%)), -50cqh)
+    );
     transition: height 0.32s var(--ac-ease-out), transform 0.32s var(--ac-ease-out);
 }
 

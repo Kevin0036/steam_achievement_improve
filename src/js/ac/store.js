@@ -73,6 +73,8 @@ const SETS_RECHECK_ALL_MS = 3 * 24 * 60 * 60 * 1000;
 let failures = new Map();
 function cooling(kind, card) {
     const entry = failures.get(`${kind}:${card.appid}`);
+    // 旧版没尝试用同一份成就表补缺，升级后允许复查一次；新结果继续按原周期冷却。
+    if (entry?.reason === 'partial-global-percentages') return false;
     return entry?.total === card.total && entry.retryAt > Date.now();
 }
 
@@ -620,6 +622,13 @@ async function confirmCompletions(cards, isCurrent) {
         return true;
     };
     const kept = [];
+    // 进度可能还停在旧的 34/34。只有本人更完整且全解锁的列表能上调总数，集合另走成绩单。
+    const confirmedCard = (card, progress, evidence) => {
+        const total = evidence?.total;
+        if (suspectSets(progress) || !Number.isInteger(total) || total <= card.total ||
+            evidence.achieved !== total) return card;
+        return { ...card, total, unlocked: total, unrated: total };
+    };
     const dates = new Map();
     /** 按成就集合判定的卡：日期 / 杯数以集合成绩单为准，覆盖旧的日期缓存 */
     const setDates = new Map();
@@ -701,7 +710,7 @@ async function confirmCompletions(cards, isCurrent) {
         const key = `${fingerprint}:${card.appid}`;
         const memo = completionChecks.get(key);
         if (memo && memo.claimed === card.total && memo.lastPlayed === card.lastPlayed) {
-            if (memo.ok) kept.push(card);
+            if (memo.ok) kept.push(confirmedCard(card, progress, memo.evidence));
             else {
                 const rescued = await rescueBySets();
                 if (rescued === null) return null;
@@ -744,15 +753,16 @@ async function confirmCompletions(cards, isCurrent) {
             continue;
         }
 
-        kept.push(card);
+        const confirmed = confirmedCard(card, progress, evidence);
+        kept.push(confirmed);
         const completedAt = evidence.completedAt ?? (result.ok ? computeCompletedAt(result.data) : null);
         if (completedAt != null) {
             dates.set(card.appid, {
                 completedAt,
                 rare: null,
                 common: null,
-                unrated: card.total,
-                total: card.total,
+                unrated: confirmed.total,
+                total: confirmed.total,
                 fetchedAt: 0,
             });
         }
@@ -1238,10 +1248,10 @@ function startCachedMetadata(cards, dates, isCurrent) {
         // 按成就集合判定的卡，杯数来自集合成绩单（只算本体，或本体 + DLC），整张成就表的全球完成率会算错口径；
         // 它们的稀有数随成绩单按期重查（见 judgeSets）
         const eligible = cards.filter((c) => !c.sets && !cooling('rarity', c));
-        const aging = eligible.filter((c) => c.rare != null && c.common != null && c.unrated === 0
+        const aging = eligible.filter((c) => c.rare != null && c.common != null && c.unrated === 0 && c.rare + c.common === c.total
             && Date.now() - (dates.get(c.appid)?.fetchedAt ?? 0) > RARE_REFRESH_AGE_MS)
             .sort((a, b) => (dates.get(a.appid)?.fetchedAt ?? 0) - (dates.get(b.appid)?.fetchedAt ?? 0));
-        const missing = eligible.filter((c) => c.rare == null || c.common == null || c.unrated !== 0);
+        const missing = eligible.filter((c) => c.rare == null || c.common == null || c.unrated !== 0 || c.rare + c.common !== c.total);
         const deadline = Date.now() + METADATA_BUDGET_MS;
         for (const card of [...missing, ...aging.slice(0, RARE_REFRESH_PER_OPEN)].slice(0, METADATA_LIMIT)) {
             if (!active()) return;
@@ -1259,10 +1269,10 @@ function startCachedMetadata(cards, dates, isCurrent) {
             }
             // A partial response must not erase a more complete classification.
             if (current.rare != null && Number.isFinite(current.unrated) && rarity.unrated > current.unrated) {
-                recordFailure('rarity', current, 'partial-global-percentages');
+                recordFailure('rarity', current, 'partial-global-percentages-v2');
                 continue;
             }
-            if (rarity.unrated > 0) recordFailure('rarity', current, 'partial-global-percentages');
+            if (rarity.unrated > 0) recordFailure('rarity', current, 'partial-global-percentages-v2');
             else clearFailure('rarity', card.appid);
             const fetchedAt = Date.now();
             patchCard(card.appid, { ...rarity, raritySource: result.source, rarityFetchedAt: fetchedAt });

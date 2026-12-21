@@ -3,8 +3,8 @@
  *
  * 100% 原创像素美术、粒子画布、多阶段剧情动画与弹性物理引擎，零外部依赖，跨窗口安全：
  *   · 角色：小橙蟹（crab）、小紫猫（cat）、小白龙（dragon），PX = 3 整格渲染；
- *   · 独立像素粒子层（fxCanvas）：飘升爱心、鎏金星芒、彩屑、像素泡泡、漂浮音符、暖火余烬与打盹 ZzZ；
- *   · 16+ 精致多阶段动画：蝴蝶停留、6 段种花开花、拉面/烤鱼进食、热饮袅袅、拆信阅读、激光点扑击、
+ *   · 独立像素粒子层（fxCanvas）：飘升爱心、金色反光、彩屑、像素泡泡、漂浮音符、暖火余烬与打盹 ZzZ；
+ *   · 多阶段动画：蝴蝶停留、6 段种花开花、拉面/蓝鱼/蛋糕进食、热饮袅袅、拆信阅读、激光点扑击、
  *     奖杯欢呼、手柄打游戏、吹像素泡泡、荧光棒应援（带光轨）、麦克风哼歌、暖火淡定、伸懒腰理毛；
  *   · 伙伴互动剧情：互相招手、贴贴摸头、跳马越顶（Leapfrog）、三宠举杯庆典；
  *   · 鼠标物理交互：左键 5 段递进戳一戳、长按抚摸、右键投喂、拖拽甩腿（另一只眼神实时追随）、
@@ -51,10 +51,15 @@ const SHARED_COLORS = {
     L: '#ff3b4f', // 激光红点
     z: 'rgba(255, 59, 79, 0.28)', // 激光淡红光束
     M: '#e2dcd2', // 鱼骨
-    P: '#e68c6e', // 烤鱼肉
+    A: '#1164dc', // 蓝鱼背鳍
+    C: '#17c8ff', // 亮蓝鱼鳞
+    I: '#124393', // 深蓝鱼尾
     v: '#b8a8ff', // 浅紫泡泡
     e: 'rgba(210, 224, 240, 0.55)', // 热气轻烟
-    h: '#80d8ff', // 水壶 / 透明睡泡蓝
+    h: '#80d8ff', // 水滴 / 透明睡泡蓝
+    T: '#9fffe4', // 喷壶受光面
+    J: '#29c5af', // 薄荷绿搪瓷
+    K: '#117586', // 壶底和背光面
 };
 
 const PALETTES = {
@@ -82,9 +87,8 @@ const PALETTES = {
 const L = (ox, oy, rows, extra = null) =>
     extra ? { ox, oy, rows, ...extra } : { ox, oy, rows };
 
-function drawLayers(ctx, layers, palette, { mirror = false, tyPx = 0, rotDeg = 0 } = {}) {
+function drawLayers(ctx, layers, palette, { mirror = false, tyPx = 0 } = {}) {
     const anchorX = (OX + 8) * PX;
-    const anchorY = (OY + 10) * PX;
 
     const paint = (list, flip) => {
         ctx.save();
@@ -137,11 +141,6 @@ function drawLayers(ctx, layers, palette, { mirror = false, tyPx = 0, rotDeg = 0
 
     ctx.save();
     ctx.translate(0, Math.round(tyPx / PX) * PX);
-    if (rotDeg) {
-        ctx.translate(anchorX, anchorY);
-        ctx.rotate((rotDeg * Math.PI) / 180);
-        ctx.translate(-anchorX, -anchorY);
-    }
     paint(elastic, mirror);
     ctx.restore();
 
@@ -288,7 +287,7 @@ const BLUSH = {
 
 const LEGS = {
     stand: L(3, 8, ['#.#....#.#', '#.#....#.#']),
-    crouch: L(3, 9, ['#.#....#.#']),
+    crouch: L(3, 8, ['#.#....#.#', '#.#....#.#']),
     tuck: L(4, 8, ['#.#..#.#', '#.#..#.#']),
     walkA: L(3, 8, ['#.#....#.#', '#......#..']),
     walkB: L(3, 8, ['#.#....#.#', '..#......#']),
@@ -335,70 +334,119 @@ const TAIL = {
 
 /* ── 精致多帧道具 ───────────────────────────────────────────────────────── */
 
+// 右手边展示食物，停两拍，再把咬过的一侧送到嘴边。三个角色共用节拍。
+const MEAL_TICKS = 30;
+const MEAL_END = 23;
+const FOOD = {
+    donut: [
+        ['..pppp..', '.pwpBpp.', 'pYp..npr', 'ppn..pwr', 'rpppmppn', '.nprpyn.', '..nnnn..'],
+        ['....pp..', '....Bpp.', '.....npr', '.....pwr', '..ppmppn', '.nprpyn.', '..nnnn..'],
+        ['........', '........', '......pr', '.....pwr', '....mppn', '....pyn.', '....nn..'],
+    ],
+    cake: [
+        ['...gG..', '..rwr..', '..rrr..', '.wwwwww', 'wYwYwwY', 'prprprp', 'YYYYYyy', 'ccccccc'],
+        ['...gG..', '..rwr..', '..rrr..', '...wwww', '...YwwY', '..prprp', '.YYYYyy', '.cccccc'],
+        ['.......', '.......', '.......', '.....ww', '....wwY', '....prp', '...YYyy', '...cccc'],
+    ],
+    fish: [
+        ['...AA.......', '..ACCCA...AC', '.ChwChCA.ACC', 'CwoChCCCACA.', 'hwwhACCh.ACC', '.bwwwwb...AC', '...bbA......'],
+        ['....A.......', '....CCA...AC', '...MhCCA.ACC', 'MMMMhCCCACA.', '...MACCh.ACC', '....wwb...AC', '.....A......'],
+        ['............', '..........AC', '...M.M...AC.', 'MMMMMMMMMA..', '...M.M...AC.', '..........AC', '............'],
+    ],
+    bowl: [
+        ['.YygYwY.', 'wwwwwwww', '.BbbBbB.', '..DDDD..'],
+        ['..yyYw..', 'wwwwwwww', '.BbbBbB.', '..DDDD..'],
+        ['........', 'wbbbbbbw', '.BbbBbB.', '..DDDD..'],
+    ],
+    noodles: [
+        ['.......nnn.', '....nnn....', '...Yy......'],
+        ['.......nnn.', '....nnn....', '..YY.......', '..yY.......'],
+        ['.......nnn.', '....nnn....', 'oYYY.......', '..yY.......'],
+    ],
+    steam: [
+        ['.e..e', 'e....', '.e.e.'],
+        ['e....', '.e.e.', '....e'],
+    ],
+    mug: ['wnnnnw..', 'wwwwwbDD', 'wrwrwb.D', 'wrrrwbDD', 'bbrbbD..', '.DDDD...'],
+};
+
+// 咬三口，每口之间会收手、眨眼。碎屑落在嘴边，避免道具挡住眼睛。
+function mealProps(kind, c) {
+    const done = c >= MEAL_END;
+    const phase = Math.floor(c / 8);
+    const beat = c % 8;
+    const lift = [0, 0, 1, 2, 2, 1, 0, 0][beat];
+    const bite = !done && (beat === 4 || beat === 5);
+    const piece = phase + (beat >= 5 ? 1 : 0);
+    if (kind === 'bowl') {
+        const bowl = L(10, 6, FOOD.bowl[done ? 2 : Math.min(1, phase)]);
+        const sticks = !done && L(8, lift ? 2 : 3, FOOD.noodles[lift]);
+        const steam = !done && L(14, 0, FOOD.steam[Math.floor(c / 3) % 2]);
+        return { prop1: bowl, prop2: sticks, backProp: steam, bite };
+    }
+    if (kind === 'fish') {
+        // 鱼头先送到嘴边。第二口露出鱼骨，提着尾巴看一会儿再放下。
+        const bone = c >= 13;
+        const fish = !done && L(bone ? 12 : 12 - lift * 2, 3,
+            FOOD.fish[bone ? 2 : c >= 5 ? 1 : 0]);
+        const crumbs = c < 15 && beat >= 5 && beat < 7 && L(8, beat + 1, ['b..', '..C']);
+        return { prop1: fish, prop2: crumbs, bite: bite && !bone };
+    }
+    const cake = kind === 'cake';
+    const food = !done && piece < 3 && L(14 - 2 * lift - piece * 2, cake ? 2 : 3, FOOD[kind][piece]);
+    const crumbs = !done && beat >= 5 && beat < 7 && L(8, beat, ['Y..', '..p']);
+    return { prop1: food, prop2: crumbs, bite };
+}
+
 const PROPS = {
-    // 拉面碗（带金黄面条、粉色鱼板、袅袅热气）+ 筷子
-    bowl: L(13, 6, ['ypywy', 'DwwwD', 'DBBBD', '.DDD.']),
-    bowlHalf: L(13, 6, ['.ywy.', 'DwwwD', 'DBBBD', '.DDD.']),
-    bowlEmpty: L(13, 7, ['DkkkD', 'DBBBD', '.DDD.']),
-    chop1: L(13, 3, ['...n', '..n.', '.n..', 'n...']),
-    chop2: L(13, 2, ['...n', '..n.', '.ny.', 'y...']),
-    chop3: L(13, 1, ['...n', '..ny', '.ny.', 'y...']),
-    steamA: L(14, 3, ['.e..', 'e..e', '.e..']),
-    steamB: L(14, 2, ['e..e', '.e..', '..e.']),
-
-    // 烤鱼餐盘（带鱼尾与鱼眼：整鱼 → 吃一半 → 完整鱼骨）
-    fishFull: L(12, 6, ['..qPP...', 'PPoPPqP.', 'DBBBBBBD', '.DDDDDD.']),
-    fishHalf: L(12, 6, ['....PP..', 'M.M.PqP.', 'DBBBBBBD', '.DDDDDD.']),
-    fishBone: L(12, 6, ['..M.M...', 'MoMMMMM.', 'DBBBBBBD', '.DDDDDD.']),
-
-    // 暖热饮杯（瓷杯右移避让尾巴 + 双股蒸汽 + 举杯啜饮）
-    mugRest1: L(14, 3, ['.e..e.', 'e..e..', 'DDDDD.', 'DnnnDD', 'DnnnD.', '.ddd..']),
-    mugRest2: L(14, 3, ['e..e..', '.e..e.', 'DDDDD.', 'DnnnDD', 'DnnnD.', '.ddd..']),
-    mugSip: L(12, 2, ['.e..', 'DDDDD', 'DnnnDD', 'DnnnD', '.ddd.']),
-
-    // 草莓糖霜彩虹糖针甜甜圈（整块 → 咬一口 → 咬两口）
-    donut0: L(13, 4, ['.ppp.', 'pywBp', 'pp.pn', 'nnnnn', '.NNN.']),
-    donut1: L(13, 4, ['.pp..', 'pyw..', 'pp.pn', 'nnnnn', '.NNN.']),
-    donut2: L(13, 5, ['..p..', '..pn.', '.nnn.']),
-
-    // 信封（火漆印）→ 拆开 → 展开读信
-    envClosed: L(14, 5, ['cccccc', 'ccwwcc', 'cwrrwc', 'cwwwwc', 'cccccc']),
-    envOpen: L(14, 4, ['..cc..', '.cwwc.', 'cccccc', 'cwwwwc', 'cccccc']),
-    letter: L(14, 1, ['ccccccc', 'cwwwwwc', 'cwkkkwc', 'cwwwwwc', 'cwkkkwc', 'cwwrrwc', 'ccccccc']),
-
-    // 蝴蝶 6 位置多帧飞舞轨迹 + 头顶停落双帧微振翼
-    bfR1: L(14, -4, ['B...B', 'bB.Bb', '.ByB.', '..k..']),
-    bfR2: L(14, -3, ['b...b', 'BBkBB', '.ByB.']),
-    bfMid1: L(7, -7, ['B...B', 'bB.Bb', '.ByB.', '..k..']),
-    bfMid2: L(7, -6, ['b...b', 'BBkBB', '.ByB.']),
-    bfL1: L(-2, -5, ['B...B', 'bB.Bb', '.ByB.', '..k..']),
-    bfL2: L(-2, -4, ['b...b', 'BBkBB', '.ByB.']),
-    bfPerch1: L(5, -4, ['B...B', 'bByBb', '.B.B.', '..k..']),
-    bfPerch2: L(5, -3, ['.B.B.', 'bByBb', '..k..']),
+    envClosed: L(13, 4, ['ccccccccc','cwwwwwwwc','ccwwwwwcc','wwccrccww','cwwrrrwwc','ccccccccc']),
+    envOpen: L(13, 1, ['....c....','...cwc...','..cwwwc..','.cwwwwwc.','ccccccccc','cwwwwwwwc','ccwwwwwcc','ccccccccc']),
+    letter: L(13, 0, ['cccccccc','cwwwwwwc','cwDDDDwc','cwwwwwwc','cwDDDwwc','cwwpwpwc','cwwrrrwc','cwwwrwwc','cccccccc']),
 
     // 6 阶段种花（松土 → 种子 → 浇水嫩芽 → 展叶 → 花苞 → 鎏金珊瑚盛开）+ 迷你水壶
-    soil: L(14, 8, ['.nnn.', 'nNNNn'], { grounded: true }),
-    seed: L(14, 8, ['.nyn.', 'nNNNn'], { grounded: true }),
-    sprout1: L(14, 6, ['..g..', '..G..', '.nNn.'], { grounded: true }),
-    sprout2: L(13, 4, ['..g..', 'g.G.g', '..G..', '..G..', '.nNn.'], { grounded: true }),
-    bud: L(13, 3, ['..p..', '.gyg.', 'g.G.g', '..G..', '..G..', '.nNn.'], { grounded: true }),
-    bloom1: L(13, 1, ['..p..', '.pYp.', 'pYwYp', 'g.G.g', '..G..', '..G..', '.nNn.'], { grounded: true }),
-    bloom2: L(13, 0, ['.pYp.', 'pYwYp', 'YwwwY', '.pYp.', 'g.G.g', '..G..', '..G..', '.nNn.'], { grounded: true }),
-    waterCan1: L(12, 1, ['..hh.', 'h.hBh', '.hhh.', 'b....', '.b...']),
-    waterCan2: L(12, 1, ['..hh.', 'h.hBh', '.hhh.', '.b...', 'b....']),
+    soil: L(16, 8, ['.nnn.', 'nNNNn'], { grounded: true }),
+    seed: L(16, 8, ['.nyn.', 'nNNNn'], { grounded: true }),
+    sprout1: L(16, 6, ['g..g','.GG.','..G.', 'nNNn'], { grounded: true }),
+    sprout2: L(15, 4, ['...g..','gg.G.g','.G.GG.','..GG..','...G..','.nNNn.'], { grounded: true }),
+    bud: L(15, 2, ['...p..','..prp.','..GgG.','...G..','gg.G.g','.GGGG.','...G..','.nNNn.'], { grounded: true }),
+    bloom1: L(15, -1, ['..ppp..','.prprp.','ppYwYpp','pryyypr','.ppppp.','...G...','gg.G.gg','.GGGGG.','...G...','...G...','.nnNNn.'], { grounded: true }),
+    bloom2: L(15, -1, ['..ppp..','ppwpwpp','prYYYrp','.pywyp.','..prp..','...G...','...G.gg','gg.GG..','..GG...','...G...','.nnNNn.'], { grounded: true }),
+    // 提起、倾倒。镂空提手和侧把、金色花洒，壶底搭在举起的手上。
+    waterCan: L(10, -9, [
+        '....TTTT.....',
+        '...T....J....',
+        '...J....J...Y',
+        '..TYYYYYYJ.Yy',
+        '.TJTJJJJJKTy.',
+        'T.JTJJJJKTJ..',
+        'J.JJJJJJJJ...',
+        '.JKJJJJJK....',
+        '...KKKKK.....',
+    ]),
+    pouringCan: L(10, -9, [
+        '.....TTT......',
+        '....T...TJ....',
+        '...J.....J....',
+        '..TYYY...J....',
+        '.TJTJJYYy...Y.',
+        'T.JTJJJJKTTYYy',
+        'J.JJJJJJJJK...',
+        '.JKKJJJKK.....',
+        '....KKKK......',
+    ]),
+    drops: [
+        L(18, -3, ['....w', '....h', '.....', '..h..', '..b..', '.....', '.C...', 'b..h.', 'h....']),
+        L(18, -3, ['...h.', '....b', '....C', '.....', '...w.', '...h.', '.....', '..b..', 'h....', 'C....']),
+        L(18, -3, ['....b', '.....', '...h.', '...C.', '.....', '..b..', '....h', '..C..', '.w...', '.h...']),
+    ],
 
-    // 激光红点 3 位置（带右上角射下的淡红激光束）
-    laser0: L(16, 4, ['...z.', '..z..', '.z...', '.p...', 'pLp..', '.p...'], { grounded: true }),
-    laser1: L(17, 4, ['....z', '...z.', '..z..', '..L..', '.LpL.'], { grounded: true }),
-    laser2: L(14, 4, ['...z.', '..z..', '.z...', '.pLp.', '..L..'], { grounded: true }),
+    // 奖杯双耳留空，反光从杯沿扫过。
+    trophy1: L(13, -6, ['..YYYYYY..','yyYwYYyyyy','y.ywYYyy.y','.yyyyyyyy.','...fyyf...','....yy....','...yYYy...','..nnnnnn..','..NYYYYN..']),
+    trophy2: L(13, -6, ['..YYwwwY..','yyyYYwwYyy','y.yyYYwY.y','.yyyyyyyy.','...fyyf...','....yy....','...yYYy...','..nnnnnn..','..NYYYYN..']),
 
-    // Steam 鎏金成就奖杯（带双耳把手、闪光星点与木底座）
-    trophy1: L(14, -1, ['yYYYYy', 'yYwyYy', 'yYYYYy', '.yyyy.', '..yy..', '.yYYy.', 'nnnnnn']),
-    trophy2: L(14, -1, ['YwyYYY', 'YYYYwY', 'yYYYYy', '.yyyy.', '..yy..', '.yYYy.', 'nnnnnn']),
-
-    // 迷你双色游戏手柄（十字键 + 彩键 + 握把轮廓）
-    pad1: L(13, 4, ['.ZZZZZZ.', 'ZlwZZBZg', 'ZllZZyZZ', 'ZZ....ZZ']),
-    pad2: L(13, 4, ['.ZZZZZZ.', 'ZlwZZyZB', 'ZllZZgZZ', 'ZZ....ZZ']),
+    // 迷你双色游戏手柄（小摇杆、彩键和握把轮廓）
+    pad1: L(3, 5, ['.DDDDDDDD.', 'DZZwBZZrZD', 'DZZBBZyZgD', 'DZZlZZZBZD', 'DD......DD']),
+    pad2: L(3, 5, ['.DDDDDDDD.', 'DwBZZZZrZD', 'DBBZZZyZwD', 'DZlZZZZBZD', 'DD......DD']),
 
     // 4 帧带残影光轨的荧光棒（下移 2 格与举起的爪/钳无缝衔接）
     stickUpL: L(-1, -6, ['WW', 'gg', 'gg', 'gg', 'gg', 'gg']),
@@ -417,55 +465,35 @@ const PROPS = {
 
     // 睡眠透明呼吸小泡泡
     snot1: L(11, 4, ['hb', 'bb']),
-    snot2: L(11, 3, ['.h.', 'hwb', '.b.']),
+    snot2: L(11, 3, ['.hh.', 'hwwb', 'h.bb', '.bb.']),
 
-    // 背后多焰舌篝火（3 帧循环 + 底部焦木柴堆）
-    fire0: L(-2, -1, [
-        '....Y.............Y.',
-        '...fYf.....Y.....fYf',
-        '..FfYfF...fYf...FfYf',
-        '.FfYwYfF.FfYfF.FfYwY',
-        'FFfYwYfFFFfYwYFFfYwY',
-        'FFfYYYYfFFfYYYYfFFfY',
-        'FFffYYffFFffYYffFFff',
-        'FFFffffFFFFffffFFFFf',
-        '.nNNnFFnNNnFFnNNnFF.',
-        'NNNNnnnnNNNNnnnnNNNN',
-    ], { back: true }),
-    fire1: L(-2, -1, [
-        '.....Y...........Y..',
-        '....fYf...Y.....fYf.',
-        '...FfYfF.fYf...FfYfF',
-        '..FfYwYfFfYfF.FfYwYf',
-        '.FFfYwYfFFwYfFFfYwYf',
-        'FFfYYYYfFFYYYYfFFfYY',
-        'FFffYYffFFfYYffFFffY',
-        'FFFffffFFFFfffFFFFff',
-        '.nNNnFFnNNnFFnNNnFF.',
-        'NNNNnnnnNNNNnnnnNNNN',
-    ], { back: true }),
-    fire2: L(-2, -1, [
-        '...Y.......Y......Y.',
-        '..fYf.....fYf....fYf',
-        '.FfYfF...FfYfF..FfYf',
-        'FfYwYfF.FfYwYfFFfYwY',
-        'FfYwYfFFFfYwYfFFfYwY',
-        'FfYYYYfFFfYYYYfFFfYY',
-        'FffYYffFFffYYffFFffY',
-        'FFffffFFFFffffFFFFff',
-        '.nNNnFFnNNnFFnNNnFF.',
-        'NNNNnnnnNNNNnnnnNNNN',
-    ], { back: true }),
+    // 在角色旁边留出火堆的轮廓，火芯与木柴分层。
+    fire0: L(-8, 0, ['...f....','..Ff..f.','..Fff.f.','.ffYfFf.','.fYYyfF.','FfYwYYF.','FfYwYfF.','.FfffF..','nNnnnNn.','NNnNnNN.'], { back: true }),
+    fire1: L(-8, -1, ['....f...','....fF..','..f.Ff..','.ffFff..','.ffYfFf.','FfYYyff.','FfYwYyF.','FfYwYfF.','.FfffF..','nNnnnNn.','NNnNnNN.'], { back: true }),
+    fire2: L(-8, 1, ['..f..f..','..FffFf.','.FfYfff.','.fYYyFf.','FfYwYYF.','FfYwYfF.','.FfffF..','nNnnnNn.','NNnNnNN.'], { back: true }),
 };
+
+// 每两拍经过一个路点，最后停在额头再起飞。
+const BUTTERFLY_PATH = [
+    [17, 0], [18, -2], [16, -5], [13, -7], [9, -9], [5, -8], [1, -7],
+    [-4, -5], [-5, -3], [-3, -6], [1, -8], [4, -6], [5, -4], [5, -4],
+    [5, -4], [9, -7], [14, -5],
+];
+const BUTTERFLY = [
+    ['B...B','hB.Bh','bhYhb','.B.B.'],
+    ['.B.B.','.hYh.','.bYb.','..k..'],
+    ['.....','hB.Bh','BbYbB','..k..'],
+];
 
 const SYM = (ox, oy, rows) => ({ ox, oy, rows, sym: true });
 const SYMS = {
-    heart: SYM(5, -7, ['.r.r.', 'rrrrr', '.rrr.', '..r..']),
-    spark: SYM(5, -8, ['..Y..', '..y..', 'YywyY', '..y..', '..Y..']),
+    heart: SYM(5, -9, ['.p.p.', 'prrrp', '.rrr.', '..r..']),
+    crown: SYM(4, -10, ['...Y...', 'Y..y..Y', 'yyYYYyy', 'yYyryYy', '.yyyyy.']),
     note: SYM(5, -8, ['..kk.', '..k.k', '..k..', 'kkk..', 'kk...']),
     q: SYM(5, -9, ['.kkk.', 'k...k', '...k.', '..k..', '.....', '..k..']),
     bang: SYM(6, -8, ['.r.', '.r.', '.r.', '...', '.r.']),
-    vein: SYM(5, -7, ['.r.r.', 'rr.rr', '.....', 'rr.rr', '.r.r.']),
+    surprise: SYM(4, -10, ['...YY...', 'Y..yy..Y', '.Y.yy.Y.', '........', '...YY...']),
+    huff: SYM(14, -6, ['..www.', '.wwwwb', '..bbb.', '.w....', 'b.....']),
     tilde: SYM(5, -7, ['.k...', 'k.k.k', '...k.']),
 };
 
@@ -488,10 +516,11 @@ const DRAGON = {
 function buildLayers(actor, pose, tick, opts = {}) {
     const isCat = actor.kind === 'cat';
     const eyesSet = isCat ? EYES_CAT : EYES_CRAB;
-    const f2 = Math.floor(tick / 2) % 2 === 0;
-    const f3 = Math.floor(tick / 3) % 2 === 0;
-    const p4 = Math.floor(tick / 2) % 4;
+    const isDragon = actor.kind === 'dragon';
     const lt = Math.max(0, tick - actor.clipStartTick);
+    const f2 = Math.floor(lt / 2) % 2 === 0;
+    const f3 = Math.floor(lt / 3) % 2 === 0;
+    const p4 = Math.floor(lt / 2) % 4;
 
     let body = isCat ? BODY.catStand : BODY.crabStand;
     let ears = isCat ? EARS.stand : null;
@@ -507,6 +536,8 @@ function buildLayers(actor, pose, tick, opts = {}) {
     let prop2 = null;
     let extraSym = null;
     let sinkPx = 0;
+    let shift = 0;
+    let detail = null;
 
     if (pose === 'idle') {
         const bAge = tick - actor.blinkTick;
@@ -524,18 +555,30 @@ function buildLayers(actor, pose, tick, opts = {}) {
             if (tick - actor.twitchTick >= 0 && tick - actor.twitchTick < 2) {
                 ears = actor.twitchSide === 'L' ? EARS.twitchL : EARS.twitchR;
             }
-            const tCycle = Math.floor(tick / 8) % 4;
+            const tCycle = Math.floor(tick / 5) % 4;
             tail = tCycle === 1 ? TAIL.sway : tCycle === 3 ? TAIL.curl : TAIL.up;
         }
+        if (!isCat && !isDragon && tick % 42 < 6) {
+            if (tick % 42 < 3) clawL = CLAWS.openL;
+            else clawR = CLAWS.openR;
+        }
         if (tick - actor.breathTick >= 0 && tick - actor.breathTick < 3) {
-            sinkPx = PX;
+            body = isCat ? BODY.catTall : BODY.crabTall;
+            if (isCat) ears = EARS.tall;
+            eyes = L(eyes.ox, eyes.oy - 1, eyes.rows);
         }
     } else if (pose === 'walk') {
-        const step = Math.floor(tick / 2) % 4;
-        legs = [LEGS.walkA, LEGS.stand, LEGS.walkB, LEGS.stand][step];
-        if (step % 2 === 0) sinkPx = PX;
-        if (isCat) tail = step < 2 ? TAIL.up : TAIL.sway;
-        else body = actor.faceDir === 'left' ? BODY.crabTurnL : BODY.crabTurnR;
+        legs = [LEGS.walkA, LEGS.stand, LEGS.walkB, LEGS.tuck][p4];
+        if (p4 % 2) sinkPx = -PX;
+        eyes = eyesSet.right;
+        if (isCat) {
+            tail = [TAIL.leftCurl, TAIL.leftUp, TAIL.leftSway, TAIL.leftUp][p4];
+            ears = p4 === 2 ? EARS.twitchR : EARS.stand;
+        } else {
+            body = BODY.crabTurnR;
+            clawL = p4 === 0 ? CLAWS.openL : CLAWS.stubL;
+            clawR = p4 === 2 ? CLAWS.openR : CLAWS.stubR;
+        }
     } else if (pose === 'sleep') {
         const bubbleBig = Math.floor(tick / 3) % 2 === 1;
         if (isCat) {
@@ -544,7 +587,7 @@ function buildLayers(actor, pose, tick, opts = {}) {
             eyes = EYES_CAT.loafShut;
             legs = null;
             tail = TAIL.loaf;
-            prop1 = bubbleBig ? L(11, 5, ['.h.', 'hwb', '.b.']) : L(11, 6, ['hb', 'bb']);
+            prop1 = bubbleBig ? L(11, 5, ['.hh.', 'hwwb', 'h.bb', '.bb.']) : L(11, 6, ['hb', 'bb']);
         } else {
             body = BODY.crabSquash;
             eyes = EYES_CRAB.shut;
@@ -552,13 +595,19 @@ function buildLayers(actor, pose, tick, opts = {}) {
             sinkPx = PX;
             prop1 = bubbleBig ? PROPS.snot2 : PROPS.snot1;
         }
+        if (bubbleBig) sinkPx -= PX;
+        if (tick % 12 === 11) prop1 = L(12, 3, ['.b.b', '....', 'b..b']);
+        if (isCat && tick % 12 === 0) ears = EARS.nod;
     } else if (pose === 'dangle') {
         body = isCat ? BODY.catStand : f2 ? BODY.crabTurnL : BODY.crabTurnR;
-        eyes = eyesSet.wide;
+        // 保留原有小眼睛，向上看拎起自己的手，偶尔眨眼。
+        const glance = lt % 24;
+        eyes = glance === 11 ? eyesSet.shut : glance < 6 ? eyesSet.upL : glance > 15 ? eyesSet.upR : eyesSet.up;
+        blush = isCat ? BLUSH.cat : BLUSH.crab;
         legs = [LEGS.dangleA, LEGS.flailA, LEGS.dangleB, LEGS.flailB][p4];
         if (isCat) {
-            ears = EARS.airplane;
-            tail = TAIL.puff;
+            ears = f3 ? EARS.stand : EARS.twitchL;
+            tail = f2 ? TAIL.sway : TAIL.curl;
         } else {
             clawL = CLAWS.upL;
             clawR = CLAWS.upR;
@@ -588,6 +637,12 @@ function buildLayers(actor, pose, tick, opts = {}) {
             clawL = CLAWS.upL;
             clawR = CLAWS.upR;
         }
+        if (pose === 'pet') {
+            eyes = p4 === 1 ? eyesSet.happy : eyesSet.shut;
+            shift = [0, 1, 0, -1][p4];
+            if (isCat) paws = f2 ? PAWS.groom1 : PAWS.upR;
+            else clawL = f2 ? CLAWS.stubL : CLAWS.openL;
+        } else if (!f2 && !actor.stackedOn) sinkPx = -PX;
     } else if (pose === 'jiggle') {
         body = isCat ? (f2 ? BODY.catLeanL : BODY.catLeanR) : f2 ? BODY.crabLeanL : BODY.crabLeanR;
         eyes = eyesSet.happy;
@@ -607,6 +662,7 @@ function buildLayers(actor, pose, tick, opts = {}) {
         }
     } else if (pose === 'wow') {
         eyes = eyesSet.wide;
+        detail = L(7, 5, ['oo', 'oo']);
         if (isCat) {
             body = BODY.catTall;
             ears = EARS.tall;
@@ -617,86 +673,130 @@ function buildLayers(actor, pose, tick, opts = {}) {
             clawL = CLAWS.upL;
             clawR = CLAWS.upR;
         }
-    } else if (pose === 'sulk') {
-        body = isCat ? BODY.catTurnL : BODY.crabTurnL;
-        eyes = f3 ? eyesSet.squint : eyesSet.shut;
-        legs = LEGS.tuck;
-        extraSym = SYMS.vein;
+    } else if (pose === 'startled') {
+        // 第四戳：一缩、捧脸，落地再偷偷睁眼。跳马和碰撞沿用 wow。
+        const flinch = lt < 4;
+        const peeking = lt >= 4 && lt < 8;
+        eyes = flinch ? eyesSet.squint : peeking ? L(4, isCat ? 3 : 2, ['o.......', 'o.....oo']) : eyesSet.happy;
+        blush = L(3, isCat ? 6 : 5, ['pp......pp']);
+        if (lt < 7) extraSym = SYMS.surprise;
+        if (flinch) legs = LEGS.tuck;
         if (isCat) {
-            ears = EARS.airplane;
-            tail = TAIL.curl;
+            ears = flinch ? EARS.airplane : EARS.stand;
+            tail = flinch ? TAIL.puff : TAIL.sway;
+        }
+        if (lt < 8) paws = L(2, isCat ? 7 : 6, ['qq........qq', 'ss........ss']);
+    } else if (pose === 'sulk') {
+        // 第五戳：鼓脸哼一声，红着脸往旁边瞄，最后慢慢消气。
+        const puff = lt < 9;
+        const peek = lt >= 9 && lt < 15;
+        body = puff ? (isCat ? BODY.catSquash : BODY.crabSquash) : isCat ? BODY.catTurnL : BODY.crabTurnL;
+        eyes = puff ? L(3, 2, ['o........o', '.oo....oo.']) : peek ? eyesSet.left : lt < 22 ? eyesSet.shut : eyesSet.happy;
+        blush = puff ? L(2, 5, ['ppp......ppp', '.p........p.']) : L(3, isCat ? 6 : 5, ['pp......pp']);
+        if (lt < 15) detail = L(7, 5, ['oo']);
+        if (lt >= 3 && lt < 10) extraSym = { ...SYMS.huff, oy: -3 - Math.floor((lt - 3) / 2) };
+        legs = LEGS.tuck;
+        if (isCat) {
+            ears = puff ? EARS.airplane : peek ? EARS.twitchR : EARS.stand;
+            tail = f3 ? TAIL.curl : TAIL.sway;
         } else {
             clawL = CLAWS.frontL;
             clawR = CLAWS.frontR;
         }
     } else if (pose === 'stretch') {
-        eyes = eyesSet.shut;
-        extraSym = SYMS.tilde;
-        if (isCat) {
-            body = BODY.catStretch;
-            ears = EARS.nod;
-            tail = TAIL.puff;
-        } else {
-            body = BODY.crabTall;
-            clawL = CLAWS.upL;
-            clawR = CLAWS.upR;
+        const c = lt % 18;
+        const reach = c >= 3 && c < 13;
+        eyes = c >= 15 ? eyesSet.happy : eyesSet.shut;
+        if (reach) {
+            body = isCat ? BODY.catStretch : BODY.crabTall;
+            extraSym = SYMS.tilde;
+            detail = L(7, 5, c < 10 ? ['oo', 'op'] : ['oo']);
+            if (isCat) {
+                ears = EARS.tall;
+                tail = TAIL.leftUp;
+                paws = L(13, 8, ['q###', 'ssss']);
+            } else {
+                clawL = CLAWS.upL;
+                clawR = CLAWS.upR;
+            }
+        } else if (c < 15) {
+            body = isCat ? BODY.catSquash : BODY.crabSquash;
+            legs = LEGS.tuck;
         }
     } else if (pose === 'groom') {
-        eyes = eyesSet.shut;
+        const wash = lt % 12;
+        eyes = wash < 3 ? eyesSet.right : wash < 10 ? eyesSet.shut : eyesSet.happy;
         blush = isCat ? BLUSH.cat : BLUSH.crab;
         if (isCat) {
-            ears = EARS.nod;
-            paws = f2 ? PAWS.groom1 : PAWS.groom2;
-            tail = TAIL.curl;
+            ears = wash < 5 ? EARS.nod : EARS.stand;
+            paws = wash < 5 ? L(9, 6, ['qq', 'ss']) : wash < 10 ? (f2 ? PAWS.groom1 : PAWS.groom2) : null;
+            if (wash < 5) detail = L(7, 6, [f2 ? 'op' : 'o.']);
+            tail = f3 ? TAIL.leftCurl : TAIL.leftSway;
         } else {
-            clawR = f2 ? CLAWS.frontR : CLAWS.waveR;
+            clawR = [CLAWS.frontR, CLAWS.openR, CLAWS.waveR, CLAWS.upR][p4];
+            if (isDragon && wash < 9) paws = L(12, f2 ? 5 : 4, ['qqs', 'ss.']);
         }
-    } else if (pose === 'snack') {
-        const c = lt % 30;
-        const done = c > 23;
-        const mid = c > 12;
-        body = done ? (isCat ? BODY.catStand : BODY.crabStand) : f3 ? (isCat ? BODY.catSquash : BODY.crabSquash) : isCat ? BODY.catStand : BODY.crabStand;
-        legs = body === BODY.catSquash || body === BODY.crabSquash ? LEGS.crouch : LEGS.stand;
-        eyes = done ? eyesSet.happy : f3 ? eyesSet.half : eyesSet.open;
-        if (done) blush = isCat ? BLUSH.cat : BLUSH.crab;
+        if (wash >= 9) detail = L(15, -3, ['..w..Y', '.w..Y.', 'Y.....']);
+    } else if (pose === 'snack' || pose === 'donut') {
+        const c = lt % MEAL_TICKS;
+        const kind = pose === 'donut' ? 'donut' : isCat ? 'fish' : actor.kind === 'dragon' ? 'cake' : 'bowl';
+        const meal = mealProps(kind, c);
+        const done = c >= MEAL_END;
+        const chewing = !done && c % 8 >= 5;
+        ({ prop1, prop2, backProp } = meal);
+        eyes = done ? eyesSet.happy : meal.bite ? eyesSet.shut : chewing ? eyesSet.half : eyesSet.right;
+        if ((meal.bite || c % 8 === 3) && !done && (kind !== 'fish' || c < 13)) eyes = L(3, 2, ['oo....oo']);
+        if (chewing || done) blush = isCat ? BLUSH.cat : BLUSH.crab;
         if (isCat) {
-            ears = done ? EARS.stand : EARS.nod;
-            tail = f3 ? TAIL.leftSway : TAIL.leftUp;
-            prop1 = done ? PROPS.fishBone : mid ? PROPS.fishHalf : PROPS.fishFull;
-        } else {
-            prop1 = done ? PROPS.bowlEmpty : mid ? PROPS.bowlHalf : PROPS.bowl;
-            prop2 = done ? null : [PROPS.chop1, PROPS.chop2, PROPS.chop3, PROPS.chop2][p4];
-            if (!done && !mid) backProp = f2 ? PROPS.steamA : PROPS.steamB;
-        }
-    } else if (pose === 'donut') {
-        const c = lt % 28;
-        const done = c > 22;
-        eyes = done ? eyesSet.happy : f2 ? eyesSet.half : eyesSet.open;
-        blush = isCat ? BLUSH.cat : BLUSH.crab;
-        if (!done) prop1 = c > 15 ? PROPS.donut2 : c > 8 ? PROPS.donut1 : PROPS.donut0;
-        if (isCat) {
-            ears = f2 ? EARS.nod : EARS.stand;
-            tail = f2 ? TAIL.leftUp : TAIL.leftSway;
+            ears = meal.bite ? EARS.nod : EARS.stand;
+            tail = f3 ? TAIL.leftUp : TAIL.leftSway;
         } else {
             clawR = done ? CLAWS.upR : CLAWS.frontR;
         }
-    } else if (pose === 'coffee') {
-        const sipping = lt % 12 >= 7 && lt % 12 <= 10;
-        eyes = sipping ? eyesSet.happy : eyesSet.half;
-        blush = isCat ? BLUSH.cat : BLUSH.crab;
-        prop1 = sipping ? PROPS.mugSip : f3 ? PROPS.mugRest1 : PROPS.mugRest2;
-        if (sipping) sinkPx = PX;
-        if (isCat) {
-            ears = EARS.nod;
-            tail = TAIL.leftCurl;
-        } else {
-            clawR = CLAWS.frontR;
+        if (!done && kind !== 'bowl' && !meal.bite && prop1) {
+            paws = L(kind === 'fish' ? prop1.ox - 1 : prop1.ox + 2 * Math.floor(c / 8) - 1, 7, ['q#', 's#']);
         }
+        if (meal.bite && kind !== 'bowl') paws = L(7, 5, ['oo', '.p']);
+        if (chewing) {
+            body = isCat ? BODY.catTurnR : BODY.crabTurnR;
+            if (!prop2) prop2 = L(7, 5, [c % 2 ? 'oo' : '.o']);
+        }
+        if (kind === 'fish' && c >= 13 && !done) {
+            eyes = c < 18 ? eyesSet.right : eyesSet.happy;
+            tail = TAIL.leftCurl;
+        }
+        if (done) {
+            prop1 = null;
+            if (isCat) paws = PAWS.groom1;
+            if (c < MEAL_END + 3) sinkPx = -PX;
+        }
+    } else if (pose === 'coffee' || pose === 'campfire') {
+        const c = lt % 20;
+        if (pose === 'campfire') {
+            backProp = [PROPS.fire0, PROPS.fire1, PROPS.fire2, PROPS.fire1][p4];
+            if (isCat) tail = null;
+        }
+        const lift = [1, 2, 3, 3, 3, 3, 2, 1][c - 6] || 0;
+        const sipping = lift === 3;
+        eyes = sipping ? L(3, 2, ['oo.....oo']) : c >= 14 ? eyesSet.happy : lift ? eyesSet.up : eyesSet.right;
+        if (c >= 9) blush = isCat ? BLUSH.cat : BLUSH.crab;
+        prop1 = L(14 - 2 * lift, 4, FOOD.mug);
+        prop2 = L(prop1.ox + 1, prop1.oy - 3, FOOD.steam[f3 ? 0 : 1]);
+        if (isCat && !backProp) tail = TAIL.leftCurl;
+        if (!isCat) clawR = CLAWS.frontR;
+        paws = L(prop1.ox - 1, 7, ['q#', 'ss']);
+        if (sipping) detail = L(7, 4, ['o']);
+        if (c === 14 || c === 15) eyes = eyesSet.shut;
     } else if (pose === 'letter') {
         const c = lt % 28;
         body = isCat ? BODY.catTurnR : BODY.crabTurnR;
         eyes = c > 20 ? eyesSet.happy : c > 10 ? (f3 ? eyesSet.left : eyesSet.right) : eyesSet.open;
         prop1 = c < 6 ? PROPS.envClosed : c < 11 ? PROPS.envOpen : PROPS.letter;
+        if (c >= 8 && c <= 10) detail = L(14, 13 - c, ['wwwwwww', 'wDDDDww', 'wwwwwcw']);
+        if (c > 10) {
+            prop1 = { ...prop1, ox: c > 20 ? 14 : 12, oy: c > 20 ? 1 : 0 };
+            detail = L(prop1.ox - 1, 6, ['qq', 'ss']);
+        }
         if (c > 20) blush = isCat ? BLUSH.cat : BLUSH.crab;
         if (isCat) {
             ears = EARS.nod;
@@ -704,58 +804,65 @@ function buildLayers(actor, pose, tick, opts = {}) {
         }
     } else if (pose === 'butterfly') {
         const c = lt % 34;
-        if (c < 8) {
-            eyes = eyesSet.right;
-            prop1 = f2 ? PROPS.bfR1 : PROPS.bfR2;
-            if (!isCat) clawR = c % 4 < 2 ? CLAWS.reachR : CLAWS.stubR;
-        } else if (c < 14) {
-            eyes = eyesSet.up;
-            prop1 = f2 ? PROPS.bfMid1 : PROPS.bfMid2;
-            if (!isCat) clawR = CLAWS.upR;
-        } else if (c < 20) {
-            eyes = eyesSet.left;
-            prop1 = f2 ? PROPS.bfL1 : PROPS.bfL2;
-            if (!isCat) clawL = CLAWS.upL;
-        } else if (c < 29) {
-            eyes = eyesSet.happy;
+        const [x, y] = BUTTERFLY_PATH[Math.floor(c / 2)];
+        const perched = c >= 24 && c < 30;
+        prop1 = L(x, y, BUTTERFLY[[0, 1, 2, 1][perched ? p4 : c % 4]]);
+        eyes = perched ? eyesSet.happy : x > 10 ? eyesSet.upR : x < 2 ? eyesSet.upL : eyesSet.up;
+        if (perched) {
             blush = isCat ? BLUSH.cat : BLUSH.crab;
-            prop1 = f2 ? PROPS.bfPerch1 : PROPS.bfPerch2;
-            extraSym = SYMS.spark;
+            detail = L(14, -6, SYMS.heart.rows);
             if (isCat) ears = EARS.nod;
-        } else {
-            eyes = eyesSet.upR;
-            prop1 = f2 ? PROPS.bfR1 : PROPS.bfR2;
-        }
-        if (isCat) tail = f3 ? TAIL.sway : TAIL.puff;
+        } else if (x > 12) {
+            if (isCat) paws = PAWS.upR;
+            else clawR = CLAWS.upR;
+        } else if (x < 0 && !isCat) clawL = CLAWS.upL;
+        if (isCat) tail = f3 ? TAIL.leftSway : TAIL.leftUp;
     } else if (pose === 'flower') {
         const c = lt % 32;
         const crouch = c < 7;
-        const watering = c >= 7 && c < 15;
+        const watering = c >= 6 && c < 18;
         body = crouch ? (isCat ? BODY.catSquash : BODY.crabSquash) : isCat ? BODY.catStand : BODY.crabStand;
         legs = crouch ? LEGS.crouch : LEGS.stand;
         if (!isCat && crouch) clawR = CLAWS.lowR;
         if (c < 4) prop1 = PROPS.soil;
-        else if (c < 8) prop1 = PROPS.seed;
-        else if (c < 13) prop1 = PROPS.sprout1;
-        else if (c < 18) prop1 = PROPS.sprout2;
-        else if (c < 22) prop1 = PROPS.bud;
+        else if (c < 12) prop1 = PROPS.seed;
+        else if (c < 17) prop1 = PROPS.sprout1;
+        else if (c < 20) prop1 = PROPS.sprout2;
+        else if (c < 23) prop1 = PROPS.bud;
         else prop1 = f2 ? PROPS.bloom1 : PROPS.bloom2;
-        if (watering) prop2 = f2 ? PROPS.waterCan1 : PROPS.waterCan2;
-        eyes = c >= 22 ? eyesSet.happy : crouch ? eyesSet.half : eyesSet.open;
-        if (c >= 22) {
+        if (watering) {
+            const pouring = c >= 9 && c < 16;
+            prop2 = pouring ? PROPS.pouringCan : PROPS.waterCan;
+            paws = L(13, 0, ['qq#', '#ss', '#..']);
+            if (pouring) {
+                const drops = PROPS.drops[(c - 9) % 3];
+                detail = c < 12 ? drops : L(drops.ox, drops.oy, drops.rows.slice(0, 8));
+            }
+        } else if (crouch) {
+            paws = L(13, f2 ? 6 : 7, ['qq#', 'ss.']);
+        }
+        eyes = c >= 23 ? eyesSet.happy : watering ? eyesSet.upR : crouch ? eyesSet.half : eyesSet.right;
+        if (c >= 23) {
             blush = isCat ? BLUSH.cat : BLUSH.crab;
-            extraSym = SYMS.spark;
+            extraSym = SYMS.heart;
         }
         if (isCat) {
             ears = crouch ? EARS.squash : EARS.stand;
             tail = TAIL.leftSway;
         }
     } else if (pose === 'laser') {
-        const pounce = lt % 10 >= 7;
+        const c = lt % 16;
+        const pounce = c >= 9 && c < 13;
+        const x = [14, 15, 16, 18, 20, 20, 19, 18, 18, 18, 18, 18, 18, 20, 21, 20][c];
         body = pounce ? (isCat ? BODY.catStretch : BODY.crabLeanR) : isCat ? BODY.catSquash : BODY.crabSquash;
-        eyes = eyesSet.wide;
-        legs = pounce ? LEGS.walkA : LEGS.crouch;
-        prop1 = [PROPS.laser0, PROPS.laser1, PROPS.laser2][Math.floor(lt / 2) % 3];
+        eyes = pounce ? eyesSet.wide : c > 5 && c < 9 ? eyesSet.half : eyesSet.right;
+        legs = pounce ? LEGS.tuck : LEGS.crouch;
+        prop1 = L(x - 1, 5, ['...z', '.pp.', 'pwLp', 'pLLp', '.pp.'], { grounded: true });
+        if (pounce) {
+            shift = [2, 4, 4, 3][c - 9];
+            sinkPx = [-2, -3, -1, 0][c - 9] * PX;
+            detail = L(13, 7, ['q###', 'sss.']);
+        }
         if (isCat) {
             ears = EARS.airplane;
             tail = TAIL.leftUp;
@@ -763,10 +870,48 @@ function buildLayers(actor, pose, tick, opts = {}) {
             clawL = CLAWS.openL;
             clawR = CLAWS.openR;
         }
+    } else if (pose === 'nuzzle') {
+        // 角色在自己的局部坐标里向右靠，渲染时再按这对伙伴的位置镜像。
+        const rub = [0, 1, 2, 1, 0, 1, 2, 1][Math.floor(lt / 2) % 8];
+        body = isCat ? BODY.catLeanR : BODY.crabLeanR;
+        eyes = rub === 0 ? eyesSet.happy : eyesSet.shut;
+        blush = isCat ? BLUSH.cat : BLUSH.crab;
+        shift = rub > 0 ? 1 : 0;
+        if (rub === 2) sinkPx = -PX;
+        if (isCat) {
+            ears = rub === 2 ? EARS.nod : EARS.stand;
+            tail = f3 ? TAIL.leftUp : TAIL.leftSway;
+        } else {
+            clawR = null;
+        }
+    } else if (pose === 'watch') {
+        eyes = f3 ? eyesSet.right : eyesSet.happy;
+        if (isCat) tail = TAIL.leftSway;
+        else clawR = CLAWS.openR;
+    } else if (pose === 'polish') {
+        // 奖杯摆在脚边，用蓝布来回擦拭，最后在杯沿闪光。
+        const c = lt % 26;
+        const wiping = c < 18;
+        body = wiping ? (isCat ? BODY.catLeanR : BODY.crabLeanR) : body;
+        eyes = wiping ? eyesSet.right : eyesSet.happy;
+        if (isCat) tail = f3 ? TAIL.leftSway : TAIL.leftCurl;
+        prop1 = L(13, 1, (wiping ? PROPS.trophy1 : PROPS.trophy2).rows);
+        if (wiping) {
+            const x = [12, 14, 16, 14][p4];
+            const y = [4, 3, 2, 3][p4];
+            prop2 = L(x, y, ['.bhhh', 'bhhBB', 'hBBB.', 'BB.B.']);
+            detail = L(x - 1, y + 1, ['qq', 'ss']);
+        } else {
+            detail = L(17, -4, c < 22 ? ['..w..Y', '.w..Y.', 'Y.....'] : ['...Y.', '..w..', '.Y..Y']);
+            blush = isCat ? BLUSH.cat : BLUSH.crab;
+        }
     } else if (pose === 'trophy') {
         eyes = eyesSet.happy;
         blush = isCat ? BLUSH.cat : BLUSH.crab;
-        prop1 = f2 ? PROPS.trophy1 : PROPS.trophy2;
+        const lift = lt < 5 ? [6, 4, 2, 0, -1][lt] : lt > 21 ? Math.min(6, (lt - 21) * 2) : 0;
+        prop1 = { ...(f2 ? PROPS.trophy1 : PROPS.trophy2), oy: -6 + lift };
+        detail = L(13, 1 + lift, ['qq#', 'ss.']);
+        if (lift > 2) eyes = eyesSet.right;
         if (f3) {
             body = isCat ? BODY.catTall : BODY.crabTall;
             if (isCat) ears = EARS.tall;
@@ -781,11 +926,15 @@ function buildLayers(actor, pose, tick, opts = {}) {
         const c = lt % 30;
         const win = c > 23;
         body = win ? (isCat ? BODY.catTall : BODY.crabTall) : f2 ? (isCat ? BODY.catLeanL : BODY.crabLeanL) : isCat ? BODY.catLeanR : BODY.crabLeanR;
-        eyes = win ? eyesSet.happy : eyesSet.squint;
-        prop1 = win ? null : f2 ? PROPS.pad1 : PROPS.pad2;
+        eyes = win ? eyesSet.happy : f2 ? eyesSet.left : eyesSet.right;
+        if (!win) {
+            prop1 = { ...(f2 ? PROPS.pad1 : PROPS.pad2), ox: f2 ? 2 : 4, oy: c % 4 ? 5 : 6 };
+            detail = L(prop1.ox - 1, prop1.oy + 1, ['qq........qq', 's#........#s', 'ss........ss']);
+            if (c >= 19) eyes = eyesSet.wide;
+        } else if (c < 27) sinkPx = -2 * PX;
         if (win) {
             blush = isCat ? BLUSH.cat : BLUSH.crab;
-            extraSym = SYMS.spark;
+            extraSym = SYMS.crown;
             if (isCat) paws = PAWS.up;
             else {
                 clawL = CLAWS.upL;
@@ -796,13 +945,20 @@ function buildLayers(actor, pose, tick, opts = {}) {
         }
         if (isCat) tail = win ? TAIL.puff : TAIL.leftSway;
     } else if (pose === 'bubbles') {
-        const puff = lt % 8 < 4;
+        const puff = lt % 8 < 3;
         body = puff ? (isCat ? BODY.catSquash : BODY.crabSquash) : isCat ? BODY.catStand : BODY.crabStand;
         eyes = puff ? eyesSet.half : eyesSet.happy;
         blush = isCat ? BLUSH.cat : BLUSH.crab;
-        if (isCat) tail = TAIL.sway;
+        if (isCat) tail = TAIL.leftSway;
+        const c = lt % 8;
+        if (c < 6) {
+            detail = L(8, 6, ['o.hh', '..h.', '..G.']);
+            if (c >= 3) prop1 = L(12, 5, c === 3 ? ['hb', 'bh'] : ['.hh.', 'hw.b', 'b..h', '.bb.']);
+        }
     } else if (pose === 'cheerSticks') {
         const beat = p4;
+        if (beat % 2) sinkPx = -PX;
+        detail = L(-1, -1, ['gg..............mm', 'qq..............qq', 'ss..............ss']);
         body = beat % 2 === 0 ? (isCat ? BODY.catSquash : BODY.crabSquash) : isCat ? BODY.catStand : BODY.crabStand;
         legs = beat % 2 === 0 ? LEGS.crouch : LEGS.stand;
         eyes = eyesSet.happy;
@@ -823,7 +979,11 @@ function buildLayers(actor, pose, tick, opts = {}) {
             : [BODY.crabLeanR, BODY.crabSquash, BODY.crabLeanL, BODY.crabStand][p4];
         eyes = f3 ? eyesSet.happy : eyesSet.open;
         prop1 = c < 3 ? PROPS.micLow : c < 6 ? PROPS.micMid : c > 29 ? PROPS.micMid : PROPS.micFull;
-        if (c >= 6 && c <= 29) prop2 = f2 ? PROPS.wave1 : PROPS.wave2;
+        if (c >= 6 && c <= 29) {
+            prop2 = L(18, 1, (f2 ? PROPS.wave1 : PROPS.wave2).rows);
+            detail = L(7, 5, f2 ? ['oo', 'op'] : ['oo']);
+            if (c >= 24) eyes = eyesSet.shut;
+        }
         if (isCat) {
             paws = PAWS.cheer;
             tail = TAIL.leftSway;
@@ -831,21 +991,24 @@ function buildLayers(actor, pose, tick, opts = {}) {
             clawL = f3 ? CLAWS.upL : CLAWS.stubL;
             clawR = f3 ? CLAWS.stubR : CLAWS.upR;
         }
-    } else if (pose === 'campfire') {
-        eyes = eyesSet.open;
-        backProp = [PROPS.fire0, PROPS.fire1, PROPS.fire2][tick % 3];
-        prop1 = PROPS.mugRest1;
-        if (isCat) tail = TAIL.leftCurl;
-        else clawR = CLAWS.frontR;
     } else if (pose === 'holder') {
-        body = isCat ? BODY.catSquash : BODY.crabSquash;
-        legs = LEGS.crouch;
+        // 托住伙伴时保持头顶与上一层脚底相接，着陆的下压动作由短序列负责。
+        body = isCat ? BODY.catTall : BODY.crabStand;
         eyes = eyesSet.happy;
         blush = isCat ? BLUSH.cat : BLUSH.crab;
-        if (isCat) ears = EARS.squash;
+        if (isCat) {
+            ears = EARS.tall;
+            tail = f3 ? TAIL.sway : TAIL.up;
+            paws = f3 ? PAWS.up : PAWS.cheer;
+        } else {
+            clawL = f3 ? CLAWS.upL : CLAWS.stubL;
+            clawR = f3 ? CLAWS.stubR : CLAWS.upR;
+        }
+        if (p4 === 3) eyes = eyesSet.shut;
     } else if (pose === 'wave') {
-        eyes = eyesSet.happy;
+        eyes = p4 === 0 ? eyesSet.right : eyesSet.happy;
         blush = isCat ? BLUSH.cat : BLUSH.crab;
+        if (p4 === 1) sinkPx = -PX;
         if (isCat) {
             ears = EARS.nod;
             paws = f2 ? PAWS.upR : PAWS.cheer;
@@ -871,32 +1034,39 @@ function buildLayers(actor, pose, tick, opts = {}) {
         }
     }
 
-    if (actor.kind === 'dragon') {
-        const flap = ['dangle', 'wave', 'trophy', 'spinHop', 'stretch', 'happy', 'pet', 'jiggle'].includes(pose);
-        const frame = pose === 'sleep' ? 0 : [0, 1, 2, 1][Math.floor(tick / (flap ? 2 : 10)) % 4];
+    if (isDragon) {
+        const flap = ['dangle', 'wave', 'startled', 'trophy', 'spinHop', 'stretch', 'happy', 'pet', 'jiggle', 'holder', 'walk', 'groom', 'nuzzle', 'laser', 'cheerSticks'].includes(pose);
+        const frame = pose === 'sleep' ? 0 : [0, 1, 2, 1][flap ? p4 : Math.floor(tick / 9) % 4];
         const offset = body === BODY.crabLeanL ? -1 : body === BODY.crabLeanR ? 1 : 0;
         const horns = DRAGON.horns;
-        ears = L(horns.ox + offset, body.oy + horns.oy, horns.rows);
+        ears = offset || body.oy ? L(horns.ox + offset, body.oy + horns.oy, horns.rows) : horns;
         tail = DRAGON.tail[pose === 'sleep' ? 1 : Math.floor(tick / 6) % 2];
         clawL = DRAGON.wings[frame];
+        // 靠着伙伴的一侧收起翅膀，留出脸颊和眼睛。
+        if (pose === 'nuzzle') clawL = L(clawL.ox, clawL.oy, clawL.rows.map(row => row.slice(0, 4)));
+        if (pose === 'sleep') clawL = L(-1, 5, DRAGON.wings[0].rows);
         clawR = null;
     }
 
+    const layers = [backProp, legs, tail, body, ears, eyes, blush, clawL, clawR, paws, prop1, prop2, detail];
+    if (shift) {
+        for (let i = 0; i < layers.length; i++) {
+            const layer = layers[i];
+            if (layer && !layer.grounded) layers[i] = { ...layer, ox: layer.ox + shift };
+        }
+    }
     const symLayer = opts.sym && SYMS[opts.sym] ? SYMS[opts.sym] : extraSym;
 
-    return {
-        sinkPx,
-        layers: [backProp, legs, tail, body, ears, eyes, blush, clawL, clawR, paws, prop1, prop2, symLayer],
-    };
+    if (symLayer) layers.push(symLayer);
+    return { sinkPx, layers };
 }
 
-/* ── 像素粒子特效绘制器（爱心 / 鎏金星 / 彩屑 / 泡泡 / 音符 / 余烬 / ZzZ） ── */
+/* ── 像素粒子特效绘制器（爱心 / 金色反光 / 彩屑 / 泡泡 / 音符 / 余烬 / ZzZ） ── */
 
 const PARTICLE_SPRITES = {
     heart: { color: '#f25c6b', rows: ['.x.x.', 'xxxxx', '.xxx.', '..x..'] },
     pinkHeart: { color: '#ff90b3', rows: ['.x.x.', 'xxxxx', '.xxx.', '..x..'] },
-    spark: { color: '#ffe074', rows: ['.x.', 'xxx', '.x.'] },
-    star: { color: '#fff3b0', rows: ['..x..', '..x..', 'xxxxx', '..x..', '..x..'] },
+    glints: { color: '#fff3b0', rows: ['..x..x', '.x..x.', 'x.....'] },
     note: { color: '#b8c8e2', rows: ['.xx', '.x.', 'xx.'] },
     zSmall: { color: '#9fb0c8', rows: ['xxx', '.x.', 'xxx'] },
     zBig: { color: '#b9cae2', rows: ['xxxx', '..x.', '.x..', 'xxxx'] },
@@ -927,6 +1097,7 @@ export function mountDualMascotStage(hostEl, options = {}) {
     let lastActivityAt = performance.now();
     let theaterCursor = 0;
     let duetUntil = 0;
+    let nuzzleCursor = 0;
     let popoverRightWidth = Number(options.popoverRightWidth || 0);
     let reducedMotion = Boolean(options.reducedMotion);
     const alignMode = options.align === 'center' ? 'center' : 'right';
@@ -1007,7 +1178,10 @@ export function mountDualMascotStage(hostEl, options = {}) {
         patrolDir: 1,
         dragging: false,
         ballistic: false,
+        spinSpeed: 0,
         stackedOn: null,
+        stackLevel: 0,
+        nextDonut: false,
         clipPose: null,
         clipUntil: 0,
         clipStartTick: 0,
@@ -1032,6 +1206,7 @@ export function mountDualMascotStage(hostEl, options = {}) {
         canvas: null,
         ctx: null,
         lastKey: '',
+        idleLayers: null,
         lastTransform: '',
         lastZ: '',
         lastInAir: false,
@@ -1056,6 +1231,7 @@ export function mountDualMascotStage(hostEl, options = {}) {
 
         const cv = doc.createElement('canvas');
         cv.className = 'ag-v2-mascot-canvas';
+        cv.style.transformOrigin = '50% 78%';
         cv.width = Math.round(CANVAS_W * dpr);
         cv.height = Math.round(CANVAS_H * dpr);
         btn.appendChild(cv);
@@ -1066,7 +1242,7 @@ export function mountDualMascotStage(hostEl, options = {}) {
         hostEl.appendChild(btn);
     }
 
-    // 独立像素粒子画布（浮空爱心、星芒彩屑、泡泡、音符、打盹 ZzZ）
+    // 独立像素粒子画布（浮空爱心、金色彩屑、泡泡、音符、打盹 ZzZ）
     const fxCanvas = doc.createElement('canvas');
     fxCanvas.className = 'ag-v2-chroma-fx';
     fxCanvas.style.cssText = 'position:absolute;left:0;bottom:0;pointer-events:none;z-index:42;image-rendering:pixelated;';
@@ -1241,17 +1417,30 @@ export function mountDualMascotStage(hostEl, options = {}) {
         separateGround();
     };
 
+    const stackStep = 10 * PX;
+    // 只从地面向上找空位。拖动时已先解除上下连接，因而不会把自己叠到自己身上。
+    const findLanding = (actor) => {
+        const base = otherOf(actor, a => !a.stackedOn && !a.dragging && !a.ballistic);
+        if (!base || Math.abs(actor.x - base.x) > 32) return null;
+        let top = base;
+        for (let next = riderOf(top); next; next = riderOf(top)) top = next;
+        const height = top.y - actor.y;
+        return height >= (top === base ? 10 : 0) && height <= 68 ? top : null;
+    };
+
     const syncStacked = () => {
-        for (const a of troupe) {
-            if (!a.stackedOn) continue;
-            const holder = actors[a.stackedOn];
-            if (!holder || holder === a) {
-                a.stackedOn = null;
-                continue;
+        // 伙伴顺序由拖放决定。由下至上同步，避免先绘制上层时读到上一帧的位置。
+        for (const base of troupe) {
+            if (base.stackedOn) continue;
+            base.stackLevel = 0;
+            let holder = base;
+            for (let rider = riderOf(holder); rider; rider = riderOf(holder)) {
+                rider.stackLevel = holder.stackLevel + 1;
+                rider.x = holder.x;
+                rider.y = holder.y - stackStep;
+                rider.rot = holder.rot * 0.5;
+                holder = rider;
             }
-            a.x = holder.x;
-            a.y = holder.y - 30;
-            a.rot = holder.rot * 0.5;
         }
     };
 
@@ -1283,7 +1472,9 @@ export function mountDualMascotStage(hostEl, options = {}) {
 
     const startClip = (actor, pose, durMs, opts = {}) => {
         const now = performance.now();
+        actor.lastKey = '';
         actor.clipPose = pose;
+        actor.patrol = opts.patrolDir !== undefined;
         actor.clipUntil = now + durMs;
         actor.clipStartTick = tickIdx;
         actor.clipSym = opts.sym || null;
@@ -1300,6 +1491,7 @@ export function mountDualMascotStage(hostEl, options = {}) {
     };
 
     const startBallistic = (actor, vx, vy) => {
+        if (actor.stackedOn || actor.dragging) return;
         if (reducedMotion) {
             actor.y = 0;
             actor.vx = 0;
@@ -1311,6 +1503,7 @@ export function mountDualMascotStage(hostEl, options = {}) {
             return;
         }
         actor.ballistic = true;
+        actor.spinSpeed = actor.clipPose === 'spinHop' && actor.clipUntil > performance.now() ? -vy : 0;
         actor.vx = Math.max(-14, Math.min(14, vx));
         actor.vy = Math.max(-14, Math.min(8, vy));
         actor.el?.setAttribute('data-direct', '1');
@@ -1319,7 +1512,12 @@ export function mountDualMascotStage(hostEl, options = {}) {
 
     const resolvePose = (actor, now) => {
         if (actor.dragging) return 'dangle';
-        if (actor.ballistic && actor.y < -3) return actor.clipPose === 'spinHop' ? 'spinHop' : 'dangle';
+        // 连点时上一跳的落地缓冲不能盖住刚触发的表情。
+        if (now < actor.clipUntil && (actor.clipPose === 'startled' || actor.clipPose === 'sulk')) return actor.clipPose;
+        if (actor.ballistic && actor.y < -3) {
+            if (now < actor.clipUntil && ['spinHop', 'trophy', 'happy', 'wow', 'jiggle', 'groom'].includes(actor.clipPose)) return actor.clipPose;
+            return 'dangle';
+        }
         const seqPose = readSeqPose(actor);
         if (seqPose) return seqPose;
         if (actor.clipPose && now < actor.clipUntil) return actor.clipPose;
@@ -1365,7 +1563,7 @@ export function mountDualMascotStage(hostEl, options = {}) {
         const other = otherOf(actor, a => a.dragging || a.ballistic);
         let lookTarget = null;
         if (pose === 'idle' && other) {
-            const dx = other.x - actor.x;
+            const dx = (other.x - actor.x) * (actor.mirror ? -1 : 1);
             const high = other.y < -28;
             lookTarget = high ? (dx < -16 ? 'upL' : dx > 16 ? 'upR' : 'up') : dx < 0 ? 'left' : 'right';
         }
@@ -1374,12 +1572,21 @@ export function mountDualMascotStage(hostEl, options = {}) {
 
         const tx = actor.ballistic ? Math.round(actor.x * 2) / 2 : Math.round(actor.x);
         const ty = actor.ballistic ? Math.round(actor.y * 2) / 2 : Math.round(actor.y);
+        // 只旋转画布，保留点击区域，避免整圈翻转时脚和角被画布裁掉。
+        if (actor.ballistic && actor.spinSpeed > 0) {
+            const progress = Math.min(1, (1 + actor.vy / actor.spinSpeed) / 2);
+            actor.canvas.style.transform = 'rotate(' + (actor.mirror ? -1 : 1) * 360 * progress + 'deg)';
+        } else if (rot) {
+            actor.canvas.style.transform = 'rotate(' + Math.round(rot) + 'deg)';
+        } else if (actor.canvas.style.transform) {
+            actor.canvas.style.transform = '';
+        }
         const tr = `translate3d(${tx}px, ${ty}px, 0)`;
         if (tr !== actor.lastTransform) {
             actor.lastTransform = tr;
             actor.el.style.transform = tr;
         }
-        const z = actor.dragging ? '38' : actor.stackedOn ? '28' : actor.id === 'cat' ? '22' : '21';
+        const z = actor.dragging ? '38' : actor.stackedOn ? String(27 + actor.stackLevel) : actor.id === 'cat' ? '22' : '21';
         if (z !== actor.lastZ) {
             actor.lastZ = z;
             actor.el.style.zIndex = z;
@@ -1391,6 +1598,13 @@ export function mountDualMascotStage(hostEl, options = {}) {
             else actor.el.removeAttribute('data-air');
         }
 
+        // 待机的常规图层是共享像素模板。位置已独立更新，只在模板变化时重画。
+        if (pose === 'idle' && actor.lastKey && actor.idleLayers &&
+            actor.idleMirror === actor.mirror && actor.idleDpr === dpr &&
+            layers.length === actor.idleLayers.length && layers.every((layer, i) => layer === actor.idleLayers[i])) return;
+        actor.idleLayers = pose === 'idle' ? layers : null;
+        actor.idleMirror = actor.mirror;
+        actor.idleDpr = dpr;
         const frameKey = `${pose}|${tickIdx}|${actor.mirror ? 1 : 0}|${sinkPx}|${Math.round(rot)}|${sym || ''}|${lookTarget || ''}|${dpr}`;
         if (frameKey === actor.lastKey) return;
         actor.lastKey = frameKey;
@@ -1403,7 +1617,6 @@ export function mountDualMascotStage(hostEl, options = {}) {
         drawLayers(ctx, layers, PALETTES[actor.kind], {
             mirror: actor.mirror,
             tyPx: sinkPx,
-            rotDeg: rot,
         });
     };
 
@@ -1455,6 +1668,7 @@ export function mountDualMascotStage(hostEl, options = {}) {
             if (a.y >= 0) {
                 a.y = 0;
                 if (Math.abs(a.vy) > 3.6) {
+                    a.spinSpeed = 0;
                     a.vy = -a.vy * 0.36;
                     a.vx *= 0.68;
                 } else {
@@ -1465,7 +1679,8 @@ export function mountDualMascotStage(hostEl, options = {}) {
                     a.ballistic = false;
                     a.el?.removeAttribute('data-direct');
                     // 三拍弹性缓冲落地（下压 → 轻回弹 → 回正）
-                    playSeq(a, [['squash', 2], ['tall', 1], ['squash', 1]]);
+                    if (a.clipPose === 'spinHop') a.clipUntil = 0;
+                    if (a.clipPose !== 'trophy' || a.clipUntil <= now) playSeq(a, [['squash', 2], ['tall', 1], ['squash', 1]]);
                     separateGround();
                 }
             }
@@ -1488,9 +1703,9 @@ export function mountDualMascotStage(hostEl, options = {}) {
 
     /* ── 自主日常剧场与伙伴互动剧情 ─────────────────────────────────────── */
 
-    const DAILY_CRAB = ['walk', 'snack', 'coffee', 'letter', 'butterfly', 'flower', 'trophy', 'gaming', 'bubbles', 'stretch', 'spinHop', 'wave'];
-    const DAILY_DRAGON = ['walk', 'wave', 'donut', 'stretch', 'butterfly', 'trophy', 'spinHop', 'bubbles', 'coffee', 'gaming'];
-    const DAILY_CAT = ['walk', 'groom', 'snack', 'laser', 'coffee', 'butterfly', 'flower', 'letter', 'bubbles', 'gaming', 'stretch', 'spinHop'];
+    const DAILY_CRAB = ['walk', 'snack', 'coffee', 'letter', 'butterfly', 'flower', 'polish', 'gaming', 'bubbles', 'stretch', 'spinHop', 'wave'];
+    const DAILY_DRAGON = ['walk', 'wave', 'snack', 'donut', 'stretch', 'butterfly', 'polish', 'spinHop', 'bubbles', 'coffee', 'gaming'];
+    const DAILY_CAT = ['walk', 'polish', 'groom', 'snack', 'laser', 'coffee', 'butterfly', 'flower', 'letter', 'bubbles', 'gaming', 'stretch', 'spinHop'];
     const RARE_CLIPS = ['cheerSticks', 'micSing', 'campfire'];
 
     const isStageBusy = () => troupe.some((a) => a.dragging || a.ballistic || a.stackedOn);
@@ -1499,45 +1714,73 @@ export function mountDualMascotStage(hostEl, options = {}) {
         const dir = other.x >= jumper.x ? 1 : -1;
         playSeq(jumper, [['squash', 2]]);
         later(190, () => {
-            if (isStageBusy() || dozing) return;
+            if (isStageBusy() || dozing || jumper.clipPose === 'trophy' && jumper.clipUntil > performance.now()) return;
             startClip(jumper, 'spinHop', 850, { face: dir > 0 ? 'right' : 'left' });
-            startBallistic(jumper, dir * 5.2, -7.8);
+            // 水平速度按距离计算，越过伙伴后留出约一只的身位。
+            const gap = Math.abs(other.x - jumper.x);
+            startBallistic(jumper, dir * Math.min(7, (gap + 57) / 24), -8.1);
             ensurePhysicsLoop();
             startClip(other, 'wow', 850, { sym: 'bang', face: dir > 0 ? 'left' : 'right' });
-            spawnParticle('spark', actorCenterX(jumper) - 4, actorHeadY(jumper), { vy: -1.4, maxLife: 12 });
+            spawnParticle('glints', actorCenterX(jumper) - 4, actorHeadY(jumper), { vy: -1.4, maxLife: 12 });
             renderAll();
+        });
+    };
+
+    const pairs = [[actors.cat, actors.dragon], [actors.crab, actors.dragon], [actors.crab, actors.cat]];
+    const runNuzzle = () => {
+        const pair = pairs[nuzzleCursor++ % pairs.length];
+        const [left, right] = [...pair].sort((a, b) => a.x - b.x);
+        const friend = troupe.find(a => !pair.includes(a));
+        // 隔着第三只时，旁观者跳到外侧让出位置。动画只作用于画布，不抢拖拽坐标。
+        if (friend.x > left.x && friend.x < right.x) {
+            if (!reducedMotion) friend.canvas.animate?.([
+                { translate: '0 0' }, { translate: '0 -50px', offset: 0.32 },
+                { translate: '0 -50px', offset: 0.58 }, { translate: '0 0' },
+            ], { duration: 380, easing: 'ease-out' });
+            [friend.x, right.x] = [right.x, friend.x];
+        }
+        const middle = (left.x + right.x) / 2;
+        left.x = clampX(middle - 23);
+        right.x = clampX(middle + 23);
+        startClip(left, 'walk', 360, { face: 'right' });
+        startClip(right, 'walk', 360, { face: 'left' });
+        startClip(friend, 'wave', 2050, { face: friend.x < middle ? 'right' : 'left' });
+        later(360, () => {
+            if (isStageBusy() || dozing || pair.some(a => a.clipPose !== 'walk')) return;
+            startClip(left, 'nuzzle', 1600, { face: 'right' });
+            startClip(right, 'nuzzle', 1600, { face: 'left' });
+            const cx = (actorCenterX(left) + actorCenterX(right)) / 2;
+            spawnParticle('pinkHeart', cx - 8, -50, { sway: 3, maxLife: 17 });
+            later(590, () => {
+                if (pair.every(a => !a.dragging && a.clipPose === 'nuzzle')) {
+                    spawnParticle('heart', cx - 1, -48, { sway: 3, maxLife: 16 });
+                }
+            });
+            renderAll();
+        });
+        later(2020, () => {
+            if (!isStageBusy()) { separateGround(); renderAll(); }
         });
     };
 
     const runDuet = (forced = null) => {
         const now = performance.now();
         duetUntil = now + 2800;
-        const pick = forced || (Math.random() < 0.34 ? 'greet' : Math.random() < 0.65 ? 'nuzzle' : Math.random() < 0.85 ? 'leapfrog' : 'twinCheer');
+        const pick = forced || (Math.random() < 0.34 ? 'greet' : Math.random() < 0.65 ? 'nuzzle' : 'leapfrog');
         const crabLeft = actors.cat.x >= actors.crab.x;
 
         if (pick === 'greet') {
             startClip(actors.crab, 'wave', 2100, { face: crabLeft ? 'right' : 'left' });
             startClip(actors.cat, 'happy', 2100, { face: crabLeft ? 'left' : 'right' });
-            startClip(actors.dragon, 'wave', 2100, { face: actors.dragon.x > actors.cat.x ? 'left' : 'right', sym: 'spark' });
+            startClip(actors.dragon, 'wave', 2100, { face: actors.dragon.x > actors.cat.x ? 'left' : 'right', sym: 'heart' });
             spawnParticle('heart', actorCenterX(actors.crab) - 6, actorHeadY(actors.crab), { sway: 4, vy: -1.0, maxLife: 18 });
             spawnParticle('note', actorCenterX(actors.cat) - 4, actorHeadY(actors.cat), { sway: 3, vy: -1.1, maxLife: 18 });
         } else if (pick === 'nuzzle') {
-            const dir = actors.crab.x < actors.cat.x ? -1 : 1;
-            const dist = Math.max(0, Math.abs(actors.crab.x - actors.cat.x) - 56);
-            const walkMs = Math.min(1300, Math.round(dist * 11));
-            if (walkMs >= 200) startClip(actors.cat, 'walk', walkMs, { patrolDir: dir });
-            later(walkMs, () => {
-                if (isStageBusy() || dozing) return;
-                startClip(actors.cat, 'groom', 1600, { face: dir < 0 ? 'left' : 'right' });
-                startClip(actors.crab, 'pet', 1600, { face: dir < 0 ? 'right' : 'left' });
-                const midX = (actorCenterX(actors.crab) + actorCenterX(actors.cat)) / 2;
-                spawnParticle('pinkHeart', midX - 6, -46, { sway: 4, vy: -1.0, maxLife: 18 });
-                later(420, () => spawnParticle('heart', midX - 4, -50, { sway: 5, vy: -1.1, maxLife: 18 }));
-                renderAll();
-            });
+            runNuzzle();
         } else if (pick === 'leapfrog') {
-            const jumper = troupe[Math.floor(Math.random() * troupe.length)];
-            const other = otherOf(jumper);
+            const row = [...troupe].sort((a, b) => a.x - b.x);
+            const jumper = Math.random() < 0.5 ? row[0] : row[2];
+            const other = row[1];
             const dist = Math.abs(other.x - jumper.x);
             if (dist > 82) {
                 const dir = other.x > jumper.x ? 1 : -1;
@@ -1547,9 +1790,11 @@ export function mountDualMascotStage(hostEl, options = {}) {
             } else {
                 runLeapfrog(jumper);
             }
-        } else {
+        } else if (pick === 'twinCheer') {
             for (const [i, pet] of troupe.entries()) {
-                startClip(pet, 'trophy', 2400);
+                if (pet.dragging) continue;
+                pet.seq = null;
+                startClip(pet, 'trophy', 2400, { face: 'right' });
                 startBallistic(pet, 0, -4.4 - i * .4);
                 burstConfetti(actorCenterX(pet), actorHeadY(pet), 9);
             }
@@ -1591,11 +1836,10 @@ export function mountDualMascotStage(hostEl, options = {}) {
                                 startBallistic(target, 0, -5.0);
                                 ensurePhysicsLoop();
                                 burstConfetti(actorCenterX(target), -42, 6);
-                            } else if (clip === 'trophy') {
-                                startClip(target, 'trophy', 3000);
-                                burstConfetti(actorCenterX(target), -44, 8);
+                            } else if (clip === 'polish') {
+                                startClip(target, 'polish', 26 * TICK_MS, { face: 'right' });
                             } else {
-                                startClip(target, clip, 3400);
+                                startClip(target, clip, clip === 'snack' || clip === 'donut' ? MEAL_TICKS * TICK_MS : 3400);
                             }
                         }
                         renderAll(now);
@@ -1640,8 +1884,8 @@ export function mountDualMascotStage(hostEl, options = {}) {
         if (!reducedMotion && !dozing) {
             const maxX = maxActorX();
             for (const a of troupe) {
-                if (a.dragging || a.ballistic || a.stackedOn) continue;
-                if (a.clipPose === 'walk' && now < a.clipUntil) {
+                if (a.dragging || a.ballistic || a.stackedOn || riderOf(a)) continue;
+                if (a.clipPose === 'walk' && a.patrol && now < a.clipUntil) {
                     const nextX = a.x + a.patrolDir * 2.5;
                     const other = otherOf(a, candidate => (candidate.x - a.x) * a.patrolDir > 0);
                     const hitOther = other &&
@@ -1665,13 +1909,13 @@ export function mountDualMascotStage(hostEl, options = {}) {
             }
         }
 
-        // 按当前姿态周期性发射氛围像素粒子（泡泡、音符、爱心、星芒、余烬、ZzZ）
+        // 按当前姿态周期性发射氛围像素粒子（泡泡、音符、爱心、反光、余烬、ZzZ）
         for (const a of troupe) {
             const pose = resolvePose(a, now);
             const cx = actorCenterX(a);
             const lt = tickIdx - a.clipStartTick;
-            if (pose === 'bubbles' && lt % 5 === 2) {
-                spawnParticle(Math.random() < 0.5 ? 'bubble' : 'bubbleLav', cx + (a.mirror ? -22 : 14), -26, {
+            if (pose === 'bubbles' && lt % 8 === 6) {
+                spawnParticle(Math.random() < 0.5 ? 'bubble' : 'bubbleLav', cx + (a.mirror ? -26 : 16), -22, {
                     vx: (a.mirror ? -1 : 1) * rand(0.4, 0.9),
                     vy: rand(-1.3, -0.8),
                     sway: 4,
@@ -1681,19 +1925,19 @@ export function mountDualMascotStage(hostEl, options = {}) {
             } else if ((pose === 'cheerSticks' || pose === 'micSing') && lt % 6 === 1) {
                 spawnParticle('note', cx + rand(-14, 10), -54, { sway: 4, vy: -1.0, maxLife: 16, size: 2 });
             } else if (pose === 'pet' && lt % 5 === 1) {
-                spawnParticle('pinkHeart', cx + rand(-10, 4), -48, { sway: 4, vy: -1.0, maxLife: 16, size: 2 });
+                spawnParticle('pinkHeart', cx + rand(-10, 4), a.y - 48, { sway: 4, vy: -1.0, maxLife: 16, size: 2 });
             } else if (pose === 'campfire' && tickIdx % 3 === 0) {
-                spawnParticle('ember', cx + rand(-24, 20), -26, { vx: rand(-0.3, 0.3), vy: rand(-1.5, -0.8), maxLife: 12, size: 2 });
-            } else if (pose === 'flower' && (lt % 32) === 22) {
-                burstConfetti(cx + (a.mirror ? -18 : 18), -32, 7);
-            } else if ((pose === 'snack' && (lt % 30) === 22) || (pose === 'donut' && (lt % 26) === 19)) {
-                spawnParticle('heart', cx - 6, -48, { sway: 3, vy: -1.0, maxLife: 18, size: 2 });
-            } else if (pose === 'gaming' && (lt % 30) === 22) {
-                spawnParticle('star', cx - 5, -52, { vy: -1.0, maxLife: 14, size: 2 });
+                spawnParticle('ember', cx + (a.mirror ? 36 : -36) + rand(-6, 6), -26, { vx: rand(-0.3, 0.3), vy: rand(-1.5, -0.8), maxLife: 12, size: 2 });
+            } else if (pose === 'flower' && (lt % 32) === 23) {
+                burstConfetti(cx + (a.mirror ? -30 : 30), -32, 7);
+            } else if ((pose === 'snack' || pose === 'donut') && lt % MEAL_TICKS === MEAL_END) {
+                spawnParticle('heart', cx - 6, a.y - 48, { sway: 3, vy: -1.0, maxLife: 18, size: 2 });
+            } else if (pose === 'gaming' && (lt % 30) === 24) {
+                burstConfetti(cx, -54, 7);
             } else if (pose === 'letter' && (lt % 28) === 21) {
                 spawnParticle('pinkHeart', cx - 5, -48, { sway: 3, vy: -1.0, maxLife: 16, size: 2 });
             } else if (pose === 'trophy' && lt % 10 === 2) {
-                spawnParticle('star', cx + rand(-16, 12), -54, { vy: -0.9, maxLife: 13, size: 2 });
+                spawnParticle('glints', cx + rand(-16, 12), -54, { vy: -0.9, maxLife: 13, size: 2 });
             } else if (pose === 'sleep' && tickIdx % 4 === (a.id === 'cat' ? 2 : 0)) {
                 spawnParticle(Math.random() < 0.5 ? 'zSmall' : 'zBig', cx + 8, -32, { vx: 0.4, vy: -0.9, sway: 2, maxLife: 14, size: 2 });
             }
@@ -1773,19 +2017,19 @@ export function mountDualMascotStage(hostEl, options = {}) {
             startClip(actor, actor.kind === 'cat' && Math.random() < 0.45 ? 'groom' : 'happy', 850);
             startBallistic(actor, 0, -4.6);
             ensurePhysicsLoop();
-            spawnParticle('star', cx - 5, -48, { vy: -1.1, maxLife: 14, size: 2 });
+            spawnParticle('pinkHeart', cx - 5, -48, { vy: -1.1, maxLife: 14, size: 2 });
         } else if (actor.pokeCount === 2) {
             startClip(actor, 'jiggle', 950);
             spawnParticle('note', cx - 4, -50, { sway: 3, vy: -1.1, maxLife: 16, size: 2 });
         } else if (actor.pokeCount === 3) {
             startClip(actor, 'tilt', 1100, { rot: -9, sym: 'q' });
         } else if (actor.pokeCount === 4) {
-            startClip(actor, 'wow', 950, { sym: 'bang' });
+            startClip(actor, 'startled', 1150);
             startBallistic(actor, 0, -3.6);
             ensurePhysicsLoop();
         } else {
             actor.pokeCount = 0;
-            startClip(actor, 'sulk', 3000, { mirror: true, sym: 'vein' });
+            startClip(actor, 'sulk', 3000, { face: 'left' });
         }
         renderAll(now);
     };
@@ -1798,6 +2042,7 @@ export function mountDualMascotStage(hostEl, options = {}) {
         let lastX = 0;
         let lastY = 0;
         let lastT = 0;
+        let dragScale = 1;
         let moved = false;
         let petTimer = 0;
         let petFired = false;
@@ -1810,8 +2055,8 @@ export function mountDualMascotStage(hostEl, options = {}) {
             pendingMove = null;
             if (!pt || lastT === 0 || disposed) return;
 
-            const dx = pt.x - downX;
-            const dy = pt.y - downY;
+            const dx = (pt.x - downX) / dragScale;
+            const dy = (pt.y - downY) / dragScale;
             if (!moved && Math.hypot(dx, dy) < 5) return;
 
             if (!moved) {
@@ -1820,6 +2065,8 @@ export function mountDualMascotStage(hostEl, options = {}) {
                 dismountIfStackedOn(actor);
                 actor.stackedOn = null;
                 actor.ballistic = false;
+                actor.clipUntil = 0;
+                actor.seq = null;
                 actor.dragging = true;
                 actor.el.setAttribute('data-dragging', '1');
                 actor.el.setAttribute('data-direct', '1');
@@ -1827,8 +2074,8 @@ export function mountDualMascotStage(hostEl, options = {}) {
 
             const now = performance.now();
             const dt = Math.max(6, now - lastT);
-            actor.vx = actor.vx * 0.45 + (((pt.x - lastX) / dt) * 16.6667) * 0.55;
-            actor.vy = actor.vy * 0.45 + (((pt.y - lastY) / dt) * 16.6667) * 0.55;
+            actor.vx = actor.vx * 0.45 + (((pt.x - lastX) / dragScale / dt) * 16.6667) * 0.55;
+            actor.vy = actor.vy * 0.45 + (((pt.y - lastY) / dragScale / dt) * 16.6667) * 0.55;
             actor.rot = Math.max(-15, Math.min(15, -actor.vx * 0.85));
             lastX = pt.x;
             lastY = pt.y;
@@ -1838,7 +2085,7 @@ export function mountDualMascotStage(hostEl, options = {}) {
             actor.y = Math.max(-175, Math.min(0, startY + dy));
 
             const other = otherOf(actor);
-            if (!other.dragging && !other.stackedOn && actor.y > -24 && Math.abs(actor.x - other.x) < 38) {
+            if (!other.dragging && !other.stackedOn && !riderOf(other) && actor.y > -10 && Math.abs(actor.x - other.x) < 38) {
                 if (Math.abs(actor.vx) > 2.3 && !other.ballistic) {
                     const pushDir = actor.vx >= 0 ? 1 : -1;
                     startClip(other, 'wow', 750, { sym: 'bang', face: pushDir > 0 ? 'left' : 'right' });
@@ -1850,12 +2097,20 @@ export function mountDualMascotStage(hostEl, options = {}) {
             renderAll(now);
         };
 
+        const stopDemoLoop = () => {
+            if (demoLoopTimer === null) return;
+            clearInterval(demoLoopTimer);
+            demoLoopTimer = null;
+        };
         const onDown = (e) => {
             if (e.button !== 0 || disposed) return;
+            stopDemoLoop();
             e.preventDefault();
             e.stopPropagation();
             markActivity();
             refreshStageWidth();
+            // 预览台可放大，指针坐标仍以窗口像素计算。仅按下时量一次。
+            dragScale = actor.el.getBoundingClientRect().width / CANVAS_W || 1;
             actor.el.setPointerCapture?.(e.pointerId);
             downX = lastX = e.clientX;
             downY = lastY = e.clientY;
@@ -1875,7 +2130,7 @@ export function mountDualMascotStage(hostEl, options = {}) {
                 if (!moved && lastT > 0 && !disposed) {
                     petFired = true;
                     startClip(actor, 'pet', 1600);
-                    spawnParticle('pinkHeart', actorCenterX(actor) - 6, -48, { sway: 4, vy: -1.0, maxLife: 18, size: 2 });
+                    spawnParticle('pinkHeart', actorCenterX(actor) - 6, actor.y - 48, { sway: 4, vy: -1.0, maxLife: 18, size: 2 });
                     renderAll();
                 }
             }, 340);
@@ -1915,18 +2170,9 @@ export function mountDualMascotStage(hostEl, options = {}) {
                     actor.vx = 0;
                     actor.vy = 0;
                 }
-                const other = otherOf(actor);
                 const gentle = Math.hypot(actor.vx, actor.vy) < 4.6;
-                if (
-                    !cancelled &&
-                    gentle &&
-                    !other.dragging &&
-                    !other.ballistic &&
-                    !other.stackedOn && !riderOf(other) &&
-                    Math.abs(actor.x - other.x) <= 32 &&
-                    actor.y <= -10 &&
-                    actor.y >= -68
-                ) {
+                const other = !cancelled && gentle && findLanding(actor);
+                if (other) {
                     actor.stackedOn = other.id;
                     actor.vx = 0;
                     actor.vy = 0;
@@ -1934,8 +2180,9 @@ export function mountDualMascotStage(hostEl, options = {}) {
                     actor.el.removeAttribute('data-direct');
                     startClip(actor, 'happy', 1100);
                     playSeq(other, [['squash', 2]]);
-                    spawnParticle('heart', actorCenterX(actor) - 5, -76, { sway: 4, vy: -1.0, maxLife: 18, size: 2 });
-                    burstConfetti(actorCenterX(actor), -70, 6);
+                    const high = actorHeadY(other) - stackStep;
+                    spawnParticle('heart', actorCenterX(other) - 5, high, { sway: 4, vy: -1.0, maxLife: 18, size: 2 });
+                    burstConfetti(actorCenterX(other), high + 6, 6);
                     renderAll(now);
                     return;
                 }
@@ -1951,10 +2198,12 @@ export function mountDualMascotStage(hostEl, options = {}) {
         const onUp = (e) => finishDrag(e, false);
         const onCancel = (e) => finishDrag(e, true);
         const onContext = (e) => {
+            stopDemoLoop();
             e.preventDefault();
             e.stopPropagation();
             markActivity();
-            startClip(actor, actor.kind === 'cat' && Math.random() < 0.45 ? 'snack' : 'donut', 2600);
+            startClip(actor, actor.nextDonut ? 'donut' : 'snack', MEAL_TICKS * TICK_MS);
+            actor.nextDonut = !actor.nextDonut;
             renderAll();
         };
         const onKey = (e) => {
@@ -2104,90 +2353,76 @@ export function mountDualMascotStage(hostEl, options = {}) {
                 clearInterval(demoLoopTimer);
                 demoLoopTimer = null;
             }
+            for (const timer of pendingTimers) clearTimeout(timer);
+            pendingTimers.clear();
+            particles.length = 0;
+            fxDirty = true;
+            duetUntil = 0;
             const kind = rawKind === 'thisIsFine' ? 'campfire' : rawKind;
             const loop = Boolean(opts.loop);
             const dur = loop ? 3600000 : 3600;
             for (const a of troupe) {
+                for (const animation of a.canvas.getAnimations?.() ?? []) animation.cancel();
                 a.stackedOn = null;
                 a.ballistic = false;
                 a.y = 0;
                 a.rot = 0;
                 a.mirror = false;
                 a.faceDir = 'right';
+                a.lastKey = '';
+                a.pokeCount = 0;
                 a.clipSym = null;
                 a.clipRot = 0;
+                a.seq = null;
+                a.clipPose = null;
+                a.clipUntil = 0;
+                a.el.removeAttribute('data-direct');
             }
+            resetHome(false);
             if (kind === 'idle') {
                 dozing = false;
-                for (const a of troupe) { a.clipPose = null; a.clipUntil = 0; }
-                resetHome(false);
             } else if (kind === 'greet' || kind === 'nuzzle' || kind === 'leapfrog' || kind === 'twinCheer' || kind === 'duet') {
                 dozing = false;
-                resetHome(false);
                 if (loop && kind === 'greet') {
                     startClip(actors.crab, 'wave', dur, { face: 'right' });
                     startClip(actors.cat, 'happy', dur, { face: 'left' });
-                    startClip(actors.dragon, 'wave', dur, { face: 'left', sym: 'spark' });
+                    startClip(actors.dragon, 'wave', dur, { face: 'left', sym: 'heart' });
                     spawnParticle('heart', actorCenterX(actors.crab) - 6, -48, { sway: 4, vy: -1.0, maxLife: 18 });
                     spawnParticle('note', actorCenterX(actors.cat) - 4, -48, { sway: 3, vy: -1.1, maxLife: 18 });
                     demoLoopTimer = setInterval(() => {
-                        if (disposed || userPaused) return;
+                        if (userPaused || shouldSleepVram()) return;
                         spawnParticle('heart', actorCenterX(actors.crab) - 6, -48, { sway: 4, vy: -1.0, maxLife: 18 });
                         spawnParticle('note', actorCenterX(actors.cat) - 4, -48, { sway: 3, vy: -1.1, maxLife: 18 });
                     }, 1800);
-                } else if (loop && kind === 'nuzzle') {
-                    const mid = Math.round((readStageWidth() - CANVAS_W) / 2);
-                    actors.crab.x = clampX(mid - 57);
-                    actors.cat.x = clampX(mid - 9);
-                    actors.dragon.x = clampX(mid + 64);
-                    startClip(actors.crab, 'pet', dur, { face: 'right', rot: 4 });
-                    startClip(actors.cat, 'groom', dur, { face: 'left', rot: -4 });
-                    const cx = (actorCenterX(actors.crab) + actorCenterX(actors.cat)) / 2;
-                    spawnParticle('pinkHeart', cx - 6, -46, { sway: 4, vy: -1.0, maxLife: 18 });
-                    demoLoopTimer = setInterval(() => {
-                        if (disposed || userPaused) return;
-                        spawnParticle('pinkHeart', cx - 6, -46, { sway: 4, vy: -1.0, maxLife: 18 });
-                        later(350, () => spawnParticle('heart', cx - 4, -50, { sway: 5, vy: -1.1, maxLife: 18 }));
-                    }, 1700);
-                } else if (loop && kind === 'twinCheer') {
-                    for (const pet of troupe) {
-                        startClip(pet, 'trophy', dur);
-                        burstConfetti(actorCenterX(pet), actorHeadY(pet), 8);
-                    }
-                    demoLoopTimer = setInterval(() => {
-                        if (disposed || userPaused) return;
-                        for (const [i, pet] of troupe.entries()) {
-                            startBallistic(pet, 0, -4.4 - i * .4);
-                            burstConfetti(actorCenterX(pet), actorHeadY(pet), 8);
-                        }
-                        ensurePhysicsLoop();
-                    }, 2200);
                 } else {
                     const duetKey = kind === 'duet' ? null : kind;
                     runDuet(duetKey);
                     if (loop) {
                         demoLoopTimer = setInterval(() => {
-                            if (disposed || userPaused) return;
-                            resetHome(false);
+                            if (userPaused || shouldSleepVram()) return;
+                            if (isStageBusy()) return;
+                            if (duetKey !== 'nuzzle') resetHome(false);
                             runDuet(duetKey);
                         }, kind === 'leapfrog' ? 2400 : 3200);
                     }
                 }
             } else if (kind === 'doze') {
                 dozing = true;
-                for (const a of troupe) { a.clipPose = null; a.clipUntil = 0; }
-                resetHome(false);
                 syncTimer();
             } else if (kind === 'stack') {
                 dozing = false;
-                resetHome(false);
+                actors.crab.x = actors.cat.x;
+                playSeq(actors.crab, [['squash', 2], ['tall', 1]]);
                 actors.cat.stackedOn = 'crab';
-                startClip(actors.cat, 'happy', dur);
-                spawnParticle('heart', actorCenterX(actors.crab) - 5, -76, { sway: 4, vy: -1.0, maxLife: 18, size: 2 });
+                actors.dragon.stackedOn = 'cat';
+                syncStacked();
+                startClip(actors.dragon, 'happy', dur);
+                const heart = () => spawnParticle('heart', actorCenterX(actors.dragon) - 5, actorHeadY(actors.dragon), { sway: 4, vy: -1.0, maxLife: 18, size: 2 });
+                heart();
                 if (loop) {
                     demoLoopTimer = setInterval(() => {
-                        if (disposed || userPaused) return;
-                        spawnParticle('heart', actorCenterX(actors.crab) - 5, -76, { sway: 4, vy: -1.0, maxLife: 18, size: 2 });
+                        if (userPaused || shouldSleepVram()) return;
+                        heart();
                     }, 2200);
                 }
             } else if (kind === 'poke') {
@@ -2195,7 +2430,7 @@ export function mountDualMascotStage(hostEl, options = {}) {
                 troupe.forEach(triggerPoke);
                 if (loop) {
                     demoLoopTimer = setInterval(() => {
-                        if (disposed || userPaused) return;
+                        if (userPaused || shouldSleepVram()) return;
                         troupe.forEach(triggerPoke);
                     }, 1500);
                 }
@@ -2212,35 +2447,43 @@ export function mountDualMascotStage(hostEl, options = {}) {
                 hop();
                 if (loop) {
                     demoLoopTimer = setInterval(() => {
-                        if (!disposed && !userPaused) hop();
+                        if (!userPaused && !shouldSleepVram()) hop();
                     }, 1750);
                 }
             } else if (kind === 'walk') {
                 dozing = false;
-                resetHome(false);
                 for (const pet of troupe) startClip(pet, 'walk', dur, { patrolDir: 1 });
+            } else if (kind === 'trophy') {
+                // 日常只由一只擦杯，试玩时轮换主角，便于依次检查三只的动作。
+                const duration = 26 * TICK_MS;
+                let turn = 0;
+                const polish = () => {
+                    if (shouldSleepVram() || isStageBusy()) return;
+                    const owner = troupe[turn++ % troupe.length];
+                    for (const pet of troupe) {
+                        startClip(pet, pet === owner ? 'polish' : 'watch', duration,
+                            { face: pet.x > owner.x ? 'left' : 'right' });
+                    }
+                    renderAll();
+                };
+                polish();
+                if (loop) demoLoopTimer = setInterval(() => { if (!userPaused) polish(); }, duration);
             } else if (kind === 'dangle') {
                 dozing = false;
-                resetHome(false);
                 actors.crab.y = -18;
                 actors.cat.y = -18;
                 actors.dragon.y = -18;
                 startClip(actors.dragon, 'dangle', dur, { rot: -6 });
                 startClip(actors.crab, 'dangle', dur, { rot: -8 });
                 startClip(actors.cat, 'dangle', dur, { rot: 8 });
+                if (!loop) later(dur, () => {
+                    for (const pet of troupe) if (pet.clipPose === 'dangle' && !pet.dragging) startBallistic(pet, 0, 0);
+                    ensurePhysicsLoop();
+                });
             } else {
                 dozing = false;
-                const clipOpts = kind === 'sulk' ? { mirror: true, sym: 'vein' } : kind === 'tilt' ? { rot: -9, sym: 'q' } : kind === 'wow' ? { sym: 'bang' } : {};
+                const clipOpts = kind === 'sulk' ? { face: 'left' } : kind === 'tilt' ? { rot: -9, sym: 'q' } : kind === 'wow' ? { sym: 'bang' } : {};
                 for (const pet of troupe) startClip(pet, kind, dur, clipOpts);
-                if (kind === 'trophy') {
-                    for (const pet of troupe) burstConfetti(actorCenterX(pet), actorHeadY(pet), 8);
-                    if (loop) {
-                        demoLoopTimer = setInterval(() => {
-                            if (disposed || userPaused) return;
-                            for (const pet of troupe) burstConfetti(actorCenterX(pet), actorHeadY(pet), 6);
-                        }, 2400);
-                    }
-                }
             }
             syncTimer();
             renderAll();
@@ -2270,9 +2513,8 @@ export function mountDualMascotStage(hostEl, options = {}) {
             }
         },
         resume() {
-            if (disposed) return;
+            if (disposed || !parked) return;
             parked = false;
-            blurred = false;
             refreshStageWidth();
             if (particles.length > 0) fxDirty = true;
             syncTimer();

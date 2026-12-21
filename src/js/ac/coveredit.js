@@ -45,35 +45,14 @@ function load() {
     return records;
 }
 
-/** 正面取景框（插画区）的宽高比：卡片 5:7，插画占上方 60% 高 → 1 / 0.84 */
-const FRAME_RATIO = 0.84;
-/** 主视觉是 3:1 横图，取景框只露出中间约 38% 宽 */
-const HERO_RATIO = 3.1;
-
-/** 横向可移动余量（百分比相对图片自身宽度）。
-    图片宽度相对取景框 = max(1, 原图宽高比 × 0.84) × 缩放，
-    3:1 主视觉在 100% 时左右各能走约 31%，放大到 120% 约 34%。
-    竖版兜底封面比例更窄，编辑器会按实际图片尺寸再收紧到 0。 */
-function panLimitX(scale) {
-    const over = Math.max(1, HERO_RATIO * FRAME_RATIO) * scale;
-    return ((over - 1) / (2 * over)) * 100;
-}
-
-/** 纵向只有放大才有余量；(s-1)/(2s) 是刚好不露边界的位移 */
-function panLimitY(scale) {
-    if (scale <= 1) return 0;
-    return ((scale - 1) / (2 * scale)) * 100;
-}
-
+// 存储层不假设原图是横图。拖动按真实图片尺寸限位，显示时由取景框再次夹紧。
 function sanitizeFront(value) {
     if (!value) return null;
     const raw = Number(value.s);
     if (!Number.isFinite(raw)) return null;
     const s = round(clamp(raw, FRONT_MIN, FRONT_MAX));
-    const limitX = panLimitX(s);
-    const limitY = panLimitY(s);
-    const x = round(clamp(Number(value.x) || 0, -limitX, limitX));
-    const y = round(clamp(Number(value.y) || 0, -limitY, limitY));
+    const x = round(clamp(Number(value.x) || 0, -50, 50));
+    const y = round(clamp(Number(value.y) || 0, -50, 50));
     if (s === DEFAULT_FRONT.s && x === 0 && y === 0) return null;
     return { s, x, y };
 }

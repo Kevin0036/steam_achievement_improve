@@ -1593,12 +1593,16 @@ export function createBook(container, { cards, owner = {}, perPage: requestedPer
             const shownW = shownH * ratio;
             const dx = ((event.clientX - drag.x) / shownW) * 100;
             const dy = ((event.clientY - drag.y) / shownH) * 100;
-            // 两个方向都按实际余量收口：100% 时竖向没有余量，
-            // 竖版兜底封面（比例更窄）在 100% 时横向也没有余量
+            // 横幅通常可左右拖动，竖图在 100% 时也可上下取景。
             const maxX = Math.max(0, ((shownW - rect.width) / (2 * shownW)) * 100);
             const maxY = Math.max(0, ((shownH - rect.height) / (2 * shownH)) * 100);
-            const x = Math.min(maxX, Math.max(-maxX, drag.baseX + dx));
-            const y = Math.min(maxY, Math.max(-maxY, drag.baseY + dy));
+            // 若加载了另一张比例不同的图，先从当前可见位置开始拖，避免指针空走。
+            const pan = (base, delta, limit) => {
+                const clip = value => Math.min(limit, Math.max(-limit, value));
+                return clip(clip(base) + delta);
+            };
+            const x = pan(drag.baseX, dx, maxX);
+            const y = pan(drag.baseY, dy, maxY);
             edit = setFront(appid, {
                 x: Math.round(x * 100) / 100,
                 y: Math.round(y * 100) / 100,

@@ -40,15 +40,81 @@ test('底栏桌宠共用像素网格，三只都能举杯、休眠、恢复和�
                 return sprites.map(c => c.toDataURL());
             };
             const idle = render('idle');
+            const feed = () => {
+                for (const c of sprites) c.parentElement.dispatchEvent(new MouseEvent('contextmenu'));
+                rig.stepTick(2);
+                return sprites.map(c => c.toDataURL());
+            };
+            const first = feed();
+            const second = feed();
+            const meals = first.every((frame, i) => frame !== idle[i] && frame !== second[i] && second[i] !== idle[i]);
             const changed = render('trophy').every((frame, i) => frame !== idle[i]);
             rig.park();
             const reclaimed = sprites.every(c => !c.width || !c.height);
             rig.resume();
             const restored = sprites.every(c => c.width === 96 && c.height === 84);
             rig.dispose();
-            return { ids, changed, reclaimed, restored, left: stage.querySelectorAll('canvas').length };
+            return { ids, meals, changed, reclaimed, restored, left: stage.querySelectorAll('canvas').length };
         });
-        assert.deepEqual(result, { ids: ['crab', 'cat', 'dragon'], changed: true, reclaimed: true, restored: true, left: 0 });
+        assert.deepEqual(result, { ids: ['crab', 'cat', 'dragon'], meals: true, changed: true, reclaimed: true, restored: true, left: 0 });
+        assert.deepEqual(errors, []);
+    } finally {
+        await page.close();
+    }
+});
+
+test('底栏叠叠乐：任意顺序叠三只，调整窗口或抽走中间一只都不会错位', async () => {
+    const page = await browser.newPage({ viewport: { width: 920, height: 560 } });
+    const errors = [];
+    page.on('pageerror', err => errors.push(err.message));
+    try {
+        await page.goto(BASE + '/preview/pixel-pets.html', { waitUntil: 'domcontentloaded' });
+        await page.evaluate(async () => {
+            const { mountDualMascotStage } = await import('/theme/plugin/src/pixelpets.js');
+            const stage = document.createElement('div');
+            stage.id = 'test-pets';
+            stage.className = 'ac-bb-pets';
+            stage.style.zIndex = '100';
+            document.body.append(stage);
+            const rig = mountDualMascotStage(stage, { align: 'center', autoTheater: false, alwaysAnimate: true });
+            rig.setPaused(true);
+            window.resetPets = () => rig.triggerDemo('idle');
+        });
+        await page.addStyleTag({ content: '#test-pets .ag-v2-mascot-actor{transition:none}' });
+        const pos = async id => {
+            const box = await page.locator('#test-pets [data-mascot-id="' + id + '"]').boundingBox();
+            return [box.x + 48, box.y + 64];
+        };
+        const drop = async (id, x, y) => {
+            const [sx, sy] = await pos(id);
+            await page.mouse.move(sx, sy);
+            await page.mouse.down();
+            await page.mouse.move(sx, Math.min(y, sy) - 16);
+            await page.mouse.move(x, y, { steps: 3 });
+            await page.waitForTimeout(145);
+            await page.mouse.up();
+        };
+        const ids = ['crab', 'cat', 'dragon'];
+        for (const bottom of ids) {
+            for (const middle of ids.filter(id => id !== bottom)) {
+                const top = ids.find(id => id !== bottom && id !== middle);
+                await page.evaluate(() => window.resetPets());
+                const [x, y] = await pos(bottom);
+                await drop(middle, x, y - 30);
+                assert.deepEqual(await pos(middle), [x, y - 30]);
+                await drop(top, x, y - 60);
+                assert.deepEqual(await pos(top), [x, y - 60], [bottom, middle, top].join(' / '));
+                await page.setViewportSize({ width: x > 450 ? 460 : 920, height: 560 });
+                await page.waitForTimeout(60);
+                const [bx, by] = await pos(bottom);
+                assert.deepEqual(await pos(middle), [bx, by - 30]);
+                assert.deepEqual(await pos(top), [bx, by - 60]);
+                await drop(middle, bx + (bx > 260 ? -125 : 125), by);
+                await page.waitForTimeout(950);
+                for (const id of ids) assert.equal((await pos(id))[1], by);
+                assert.equal(new Set((await Promise.all(ids.map(pos))).map(([x]) => x)).size, 3);
+            }
+        }
         assert.deepEqual(errors, []);
     } finally {
         await page.close();

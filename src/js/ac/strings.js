@@ -300,7 +300,7 @@ export const STR = {
         setsDateTitle: 'DLC 成就集合全部完成日期',
         rare: (n) => `稀有成就 ${n} 项（全球解锁率低于 10%）`,
         common: (n) => `普通成就 ${n} 项`,
-        unrated: (n) => `未统计全球完成率 ${n} 项`,
+        unrated: (n) => `已解锁，全球解锁率待统计 ${n} 项`,
         playtime: (text) => `游玩时长 ${text}`,
         front: (name) => `${name} · 收藏卡正面，点击翻到下一页`,
         back: (name) => `${name} · 收藏卡背面，点击翻回上一页`,

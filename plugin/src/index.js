@@ -141,8 +141,8 @@ async function bootstrap() {
         maybeCheckOnOpen(event?.detail?.host ?? null);
         refreshLibraryStyles();
         syncShowcaseCovers();
-        celebrateBottomBarPets();
     });
+    listen('ac:cards-introduced', celebrateBottomBarPets);
     listen('ac:sets-updated', (event) => {
         refreshLibraryStyles(event?.detail?.allSets ?? null, event?.detail?.scope);
     });

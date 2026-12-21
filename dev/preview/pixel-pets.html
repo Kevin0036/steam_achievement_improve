@@ -126,14 +126,14 @@
   }
   .grid {
     display: grid;
-    grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+    grid-template-columns: repeat(auto-fill, minmax(310px, 1fr));
     gap: 14px;
   }
   body[data-scale="1.5"] .grid {
-    grid-template-columns: repeat(auto-fill, minmax(340px, 1fr));
+    grid-template-columns: repeat(auto-fill, minmax(454px, 1fr));
   }
   body[data-scale="2"] .grid {
-    grid-template-columns: repeat(auto-fill, minmax(430px, 1fr));
+    grid-template-columns: repeat(auto-fill, minmax(594px, 1fr));
   }
 
   .card {
@@ -191,7 +191,7 @@
   /* 模拟底栏舞台视口 */
   .stage-well {
     position: relative;
-    height: calc(124px * var(--stage-scale));
+    height: calc(152px * var(--stage-scale));
     margin: 4px 10px 0;
     border-radius: 9px;
     background:
@@ -214,7 +214,7 @@
   }
   .stage-scaler {
     position: relative;
-    width: 210px;
+    flex: 0 0 284px;
     height: 108px;
     transform: scale(var(--stage-scale));
     transform-origin: center bottom;
@@ -338,7 +338,7 @@
   <div class="title-block">
     <h1>
       像素桌宠御三家 · 全部动画检视台
-      <span class="badge-mit">MIT v2 · 27 组动作</span>
+      <span class="badge-mit">v1.2.8 · 27 组动作</span>
     </h1>
     <p>上方卡片为 27 组全部动画循环检视（支持放大逐像素查看与单帧步进）；下方为 1:1 真实 Steam 底栏沙盒，可直接拖拽、抛落、叠叠乐、5 段戳与右键投喂。</p>
   </div>
@@ -385,36 +385,36 @@ const ITEMS = [
   // 日常与道具 (14)
   { key: 'idle',        cat: 'daily', title: '待机微动作',     desc: '自然眨眼、双连眨、呼吸起伏、小猫抖耳摆尾与东张西望' },
   { key: 'walk',        cat: 'daily', title: '巡逻散步',       desc: '交替迈步巡逻，靠边自动转身；底栏中偶遇还会自动跳马越顶' },
-  { key: 'butterfly',   cat: 'daily', title: '追蝴蝶',         desc: '蓝蝶 6 位置轨迹飞舞，眼神全程追随，最终停落头顶闪星' },
-  { key: 'flower',      cat: 'daily', title: '种小花',         desc: '6 段生长：松土 → 播籽 → 嫩芽 → 展叶 → 花苞 → 鎏金盛开 + 彩屑' },
-  { key: 'snack',       cat: 'daily', title: '吃面 / 吃烤鱼',  desc: '小蟹热气拉面挑筷吃光 · 小猫烤鱼从整鱼吃到剩鱼骨 + 冒心' },
+  { key: 'butterfly',   cat: 'daily', title: '追蝴蝶',         desc: '蓝蝶绕着三只飞一圈，停在额头上歇脚，再振翅飞走。' },
+  { key: 'flower',      cat: 'daily', title: '种小花',         desc: '松土播种，提起薄荷绿小喷壶浇浇水，等嫩芽开出小花。' },
+  { key: 'snack',       cat: 'daily', title: '各自的最爱',     desc: '右键投喂，小橙蟹吸面、小紫猫啃蓝鱼，吃到只剩一副鱼骨、小白龙吃草莓蛋糕。再喂一次换甜甜圈。' },
   { key: 'donut',       cat: 'daily', title: '草莓甜甜圈',     desc: '3 阶段咬食草莓糖霜甜甜圈，吃完开心冒爱心（右键投喂触发）' },
   { key: 'coffee',      cat: 'daily', title: '喝热饮',         desc: '瓷杯蒸汽袅袅，周期性抬杯啜饮并满足眯眼脸红' },
   { key: 'letter',      cat: 'daily', title: '拆信阅读',       desc: '火漆信封 → 拆开封口 → 展开信纸左右扫读 → 开心冒粉心' },
   { key: 'laser',       cat: 'daily', title: '追激光点',       desc: '压低蓄力、小猫飞机耳，锁定移动红点后向前飞扑' },
-  { key: 'trophy',      cat: 'daily', title: '举奖杯欢呼',     desc: '高举 Steam 鎏金成就奖杯，高光交替闪烁并飘落彩屑与星芒' },
+  { key: 'trophy',      cat: 'daily', title: '擦亮奖杯',     desc: '轮流拿蓝布擦亮自己的奖杯，擦完看看杯沿闪过的星光。' },
   { key: 'gaming',      cat: 'daily', title: '手柄打游戏',     desc: '手握双色按键手柄左右摇晃连按 → 通关高举双手欢呼' },
   { key: 'bubbles',     cat: 'daily', title: '吹像素泡泡',     desc: '鼓腮吐出冰蓝与淡紫高光泡泡，飘升后爆成像素水花' },
-  { key: 'stretch',     cat: 'daily', title: '伸懒腰',         desc: '小猫弓背拉长、小蟹高举双钳舒展，头顶冒波浪符' },
-  { key: 'groom',       cat: 'daily', title: '理毛 / 招手',    desc: '小猫闭眼舔爪洗脸，小蟹悠闲挥钳整理' },
+  { key: 'stretch',     cat: 'daily', title: '伸懒腰',         desc: '先蜷成一团，再打个哈欠。小猫伸爪，橙蟹举钳，白龙展翅。' },
+  { key: 'groom',       cat: 'daily', title: '理毛 / 招手',    desc: '紫猫舔爪洗脸，橙蟹擦亮钳子，白龙擦擦脸颊。' },
 
   // 彩蛋演出 (3)
   { key: 'cheerSticks', cat: 'rare',  title: '荧光棒应援',     desc: '4 拍挥舞绿/粉荧光棒并带半透明残影光轨，伴随漂浮音符' },
   { key: 'micSing',     cat: 'rare',  title: '麦霸哼歌',       desc: '银色立麦从地面升起，跟随节拍左右摇摆并飘出像素音符' },
-  { key: 'campfire',    cat: 'rare',  title: '淡定火堆',       desc: '背后三帧多焰舌篝火燃起、暖橙余烬飘升，淡定端杯喝热饮' },
+  { key: 'campfire',    cat: 'rare',  title: '淡定火堆',       desc: '围着木柴烤火，捧起热饮喝一口，火星慢慢飘起来。' },
 
   // 伙伴合演 (4)
-  { key: 'greet',       cat: 'duet',  title: '互相招手',       desc: '小蟹挥钳、小猫蹦跳、白龙扇翅，头顶同冒爱心与音符' },
-  { key: 'nuzzle',      cat: 'duet',  title: '贴贴摸头',       desc: '小猫凑近小蟹互相蹭蹭理毛，中间升起双份粉红爱心' },
+  { key: 'greet',       cat: 'duet',  title: '互相招手',       desc: '橙蟹挥钳，紫猫蹦跳回应，白龙拍着翅膀打招呼。' },
+  { key: 'nuzzle',      cat: 'duet',  title: '贴贴摸头',       desc: '白龙和紫猫、白龙和橙蟹、橙蟹和紫猫轮流贴贴。再点一次换下一对。' },
   { key: 'leapfrog',    cat: 'duet',  title: '跳马越顶',       desc: '一只蓄力起跳空翻越过伙伴头顶，被越过的伙伴冒红感叹号' },
-  { key: 'twinCheer',   cat: 'duet',  title: '三宠举杯庆典',   desc: '齐声举起鎏金奖杯并抛洒彩屑（成就卡包新卡入册联动）' },
+  { key: 'twinCheer',   cat: 'duet',  title: '三宠举杯庆典',   desc: '一批全成就新卡入册后，三只一起跳起举杯，撒下彩屑。' },
 
   // 互动与物理 (6)
-  { key: 'poke',        cat: 'inter', title: '5 段连点戳一戳', desc: '循环演示 5 段情绪递进：开心跳 → 晃动 → 歪头? → 惊吓! → 气鼓鼓💢' },
+  { key: 'poke',        cat: 'inter', title: '5 段连点戳一戳', desc: '开心跳、晃一晃、歪头、捧脸偷看、鼓起脸蛋哼一声。' },
   { key: 'pet',         cat: 'inter', title: '长按抚摸',       desc: '左键按住 340ms 触发：眯眼腮红、小猫举爪 + 持续飘粉红爱心' },
-  { key: 'stack',       cat: 'inter', title: '叠叠乐',         desc: '拖动轻放到伙伴头顶即可骑乘叠高高，附带地面压扁反馈与爱心' },
-  { key: 'spinHop',     cat: 'inter', title: '转圈蹦跳',       desc: '原地腾空旋身 + 三拍弹性落地缓冲（压扁→回弹→稳住）+ 彩屑' },
-  { key: 'dangle',      cat: 'inter', title: '拎起悬空',       desc: '鼠标拖拽拎起时瞪眼晃腿，地面伙伴眼神还会实时抬头追随' },
+  { key: 'stack',       cat: 'inter', title: '三只叠叠乐',     desc: '拖到伙伴头顶停一下，再松手。三只可以任意排序，也能把中间一只抽出来。' },
+  { key: 'spinHop',     cat: 'inter', title: '转圈蹦跳',       desc: '底栏闲逛时随机触发。起跳转一圈，落地后轻轻弹一下。' },
+  { key: 'dangle',      cat: 'inter', title: '拎起悬空',       desc: '拖动拎起来，小家伙会抬眼看你、眨眼晃腿，地上的伙伴也会抬头看。' },
   { key: 'doze',        cat: 'inter', title: '打盹 ZzZ',       desc: '静置超时或深夜进入低功耗打盹：小猫揣手猫条 + 漂浮 ZzZ' },
 ];
 
@@ -495,7 +495,7 @@ for (const item of ITEMS) {
     align: 'center',
     autoTheater: false,
     alwaysAnimate: true,
-    minStageWidth: 180,
+    minStageWidth: 284,
   });
   rig.triggerDemo(item.key, { loop: true });
 

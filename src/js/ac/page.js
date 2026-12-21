@@ -875,7 +875,11 @@ export function Page({ onClose } = {}) {
             book.introduce(ordered, appids).then((done) => {
                 if (introRef.current !== token) return;
                 introRef.current = null;
-                if (done && store.getState().intro === token.intro) store.markIntroduced(appids);
+                if (done && store.getState().intro === token.intro) {
+                    store.markIntroduced(appids);
+                    // 一批新卡全部落槽后庆祝一次。取消、过期和单纯打开卡包都不触发。
+                    window.dispatchEvent(new CustomEvent('ac:cards-introduced'));
+                }
             });
         }
 

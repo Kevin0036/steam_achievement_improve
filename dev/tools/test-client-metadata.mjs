@@ -3,7 +3,8 @@ import assert from 'node:assert/strict';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
-const moduleUrl = file => pathToFileURL(path.join(root, 'millennium/themes/AchievementCollection/src/js/ac', file)).href;
+const theme = process.env.AC_THEME_ROOT || path.join(root, 'millennium/themes/AchievementCollection');
+const moduleUrl = file => pathToFileURL(path.resolve(theme, 'src/js/ac', file)).href;
 const NOW = Math.floor(Date.now() / 1000);
 const apps = Array.from({ length: 6 }, (_, i) => ({ appid: 9001 + i, display_name: `Client fixture ${i}` }));
 const storage = new Map();
@@ -71,7 +72,8 @@ await test('official string percentages classify all six games with dates disabl
     await store.load(); await waitFor(classified);
     // 关闭读取日期后不再补日期，但全成就复核仍会各查一次个人成就接口
     assert.equal(rpcCalls.length, 6); assert.equal(nativeCalls.length, 6);
-    assert.equal(cache.readDates().get(9001).completedAt, NOW - 9001);
+    // v1.2.7 起复核仍会采纳最后一个解锁时间，夹具的三项相差两秒。
+    assert.equal(cache.readDates().get(9001).completedAt, NOW - 9001 + 2);
 });
 await test('all-zero date responses never overwrite official rarity', async () => {
     installRpc(); await store.load(); await waitFor(() => !store.getState().dates.running); await waitFor(classified);
@@ -163,6 +165,38 @@ await test('leaving discards a late RPC response and releases cover subscription
     const cards = store.getState().cards; store.pause(); await deliver(); await new Promise(r => setTimeout(r, 30));
     assert.equal(store.getState().cards, cards); assert.equal(subscriptions, 0);
 });
+await test('a stale 34/34 progresses to confirmed 35/35 and survives a cached second review', async () => {
+    const progress = appAchievementProgressCache.m_achievementProgress.mapCache;
+    const old = progress.get(9001);
+    progress.set(9001, { total:34, unlocked:34, all_unlocked:true });
+    const rates = Array.from({length:35},(_,i)=>i<3?'2':'20');
+    installRpc(rates);
+    opener.SteamClient.Apps.GetMyAchievementsForApp = async id => Number(id) !== 9001 ? nativeAchievements(id) :
+        {result:1, data:{rgAchievements:rates.map((_,i)=>({strID:'A'+i,bAchieved:true,rtUnlocked:NOW-99+i}))}};
+    const first = () => store.getState().cards.find(c=>c.appid===9001);
+    try {
+        await store.load();
+        await waitFor(()=>first()?.unrated===0);
+        assert.deepEqual([first().total,first().unlocked,first().rare,first().common],[35,35,3,32]);
+        await store.load();
+        assert.equal(first().total,35);
+    } finally { progress.set(9001,old); }
+});
+await test('partial global rates use a matching local table and retain valid live rates', async () => {
+    installRpc(['1','20','']);
+    opener.SteamClient.Apps.GetCachedAppDetails = async id => JSON.stringify([
+        ['achievementmap',{version:5,data:achievementMap(id,[49,3,40])}],
+    ]);
+    await store.load();
+    await waitFor(classified);
+});
+await test('duplicate display identifiers with distinct internal keys both count', async () => {
+    const service = installRpc();
+    service.GetGameAchievements = async () => ({ GetEResult:()=>1,Body:()=>({toObject:()=>({achievements:
+        [1,15,60].map((pct,i)=>({internal_key:i+1,internal_name:'same',player_percent_unlocked:pct})),
+    })}) });
+    await store.load(); await waitFor(classified);
+});
 store.dispose();
 if (failures) { console.error(`${failures} client metadata regressions failed`); process.exitCode = 1; }
-else console.log('All 10 client metadata regressions passed');
+else console.log('All client metadata regressions passed');

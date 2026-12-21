@@ -102,6 +102,7 @@ function createDocController(doc) {
     let lastActAt = 0;
     let lastRectKey = '';
     let syncQueued = false;
+    let stageHidden = false;
 
     const detachBarObserver = () => {
         try {
@@ -161,7 +162,9 @@ function createDocController(doc) {
     };
 
     const hideStage = () => {
-        if (stage) stage.style.display = 'none';
+        if (!stage || stageHidden) return;
+        stageHidden = true;
+        stage.style.display = 'none';
         try {
             rig?.park?.(true);
         } catch {
@@ -176,15 +179,28 @@ function createDocController(doc) {
             return;
         }
 
-        ensureLocalObserver();
-
         const nextBar = findBottomBar(doc);
         if (!nextBar) {
             hideStage();
+            detachLocalObserver();
             detachBarObserver();
             return;
         }
 
+        ensureLocalObserver();
+        if (barEl !== nextBar) {
+            detachBarObserver();
+            barEl = nextBar;
+            const RO = win.ResizeObserver || window.ResizeObserver;
+            if (typeof RO === 'function') {
+                barRo = new RO(() => scheduleSync());
+                try {
+                    barRo.observe(nextBar);
+                } catch {
+                    /* 忽略 */
+                }
+            }
+        }
         const rect = nextBar.getBoundingClientRect();
         const barVisible = rect.width >= 260 && rect.height >= 20 && rect.bottom > 0 && rect.top < win.innerHeight + 4;
         if (!barVisible || !isLocalLibraryVisible(doc)) {
@@ -211,7 +227,9 @@ function createDocController(doc) {
             doc.body.appendChild(stage);
         }
 
-        if (stage.style.display === 'none') stage.style.display = '';
+        const wasHidden = stageHidden;
+        stageHidden = false;
+        if (wasHidden) stage.style.display = '';
 
         const left = Math.round(rect.left);
         const width = Math.max(240, Math.round(rect.width - RIGHT_GUTTER_PX));
@@ -224,20 +242,6 @@ function createDocController(doc) {
             stage.style.bottom = `${bottom}px`;
         }
 
-        if (barEl !== nextBar) {
-            detachBarObserver();
-            barEl = nextBar;
-            const RO = win.ResizeObserver || window.ResizeObserver;
-            if (typeof RO === 'function') {
-                barRo = new RO(() => scheduleSync());
-                try {
-                    barRo.observe(nextBar);
-                } catch {
-                    /* 忽略 */
-                }
-            }
-        }
-
         if (!rig) {
             try {
                 rig = pixelPets.mountDualMascotStage(stage, {
@@ -247,7 +251,7 @@ function createDocController(doc) {
                 console.warn('[成就收藏册 · 桌宠] 挂载失败', err);
                 rig = null;
             }
-        } else {
+        } else if (wasHidden) {
             try {
                 rig.resume?.();
             } catch {
@@ -291,10 +295,22 @@ function createDocController(doc) {
     // 监听底栏或本地内容区出现 / 重建（防抖节流）
     const MO = win.MutationObserver || window.MutationObserver;
     if (typeof MO === 'function') {
-        bodyMo = new MO(() => {
-            if (disposed) return;
-            if (!barEl || !barEl.isConnected || !localEl || !localEl.isConnected || (stage && !stage.isConnected)) {
+        bodyMo = new MO(records => {
+            if (disposed || syncQueued) return;
+            if ((barEl && !barEl.isConnected) || (localEl && !localEl.isConnected) || (stage && !stage.isConnected)) {
                 scheduleSync();
+                return;
+            }
+            if (barEl && localEl) return;
+            // 商店、聊天和设置窗口不一定有库容器，避免每批 DOM 更新都对整个文档做布局查询。
+            const selector = barEl ? LOCAL_CONTENT_SEL : [BOTTOM_BAR_SEL, FALLBACK_CHILD_SEL].join(',');
+            for (const record of records) {
+                for (const node of record.addedNodes) {
+                    if (node.nodeType === 1 && (node.matches(selector) || node.querySelector(selector))) {
+                        scheduleSync();
+                        return;
+                    }
+                }
             }
         });
         try {
@@ -361,7 +377,7 @@ export function syncBottomBarPets(doc) {
         return;
     }
 
-    // 还没挂载过时，先检查文档里是否已有 BottomBar（避免给聊天/设置等小窗口挂无关监听器）
+    // 底栏可能晚于窗口建立。找不到时仅侦听相关新增节点，不创建画布。
     if (!existing) {
         const ctrl = createDocController(doc);
         if (ctrl) {
@@ -393,7 +409,7 @@ export function refreshAllBottomBarPets() {
     }
 }
 
-/** 打开成就卡包时让三只小桌宠开心蹦一下 */
+/** 新卡入册后让三只桌宠举杯庆祝 */
 export function celebrateBottomBarPets() {
     if (!isEnabled()) return;
     for (const doc of Array.from(activeDocs)) {

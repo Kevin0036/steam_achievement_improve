@@ -180,8 +180,8 @@ export function createCardFront(doc, card, ctx = {}) {
     const inner = el(doc, 'div', 'ac-cf__inner');
     root.append(inner);
 
-    // 插画：宽幅主视觉优先，没有就退到竖版封面 / 横幅
-    const heroUrls = [...(card.art?.hero ?? []), ...(card.art?.capsule ?? []), ...(card.art?.header ?? [])];
+    // 插画：正面优先宽幅主视觉，缺图时先用横幅，最后才用竖版封面
+    const heroUrls = [...(card.art?.hero ?? []), ...(card.art?.header ?? []), ...(card.art?.capsule ?? [])];
     // 取景框固定住渐隐的范围，图片自己在框里缩放 / 平移
     const frame = el(doc, 'div', 'ac-cf__artframe');
     const art = artImage(doc, heroUrls, 'ac-cf__art');
@@ -246,10 +246,14 @@ export function createCardStats(doc, card) {
     const common = Number.isFinite(card.common)
         ? card.common
         : Number.isFinite(card.rare) && Number.isFinite(total)
-          ? Math.max(0, total - rare)
+          ? Math.max(0, total - rare - (card.unrated || 0))
           : 0;
+    // 已确认解锁但尚无全球完成率的成就单列，旧缓存也按当前集合总数补足。
+    const unlocked = card.sets && Number.isFinite(card.unlocked) ? card.unlocked : total;
+    const pending = Number.isFinite(unlocked) ? Math.max(0, unlocked - rare - common) : 0;
     if (rare > 0) stats.append(stat(doc, 'gold', String(rare), rare, STR.card.rare(rare)));
     if (common > 0) stats.append(stat(doc, 'silver', String(common), common, STR.card.common(common)));
+    if (pending > 0) stats.append(stat(doc, 'unrated', String(pending), pending, STR.card.unrated(pending)));
     const hours = formatHours(card.playtimeMin);
     if (hours) stats.append(stat(doc, 'time', hours, null, STR.card.playtime(hours)));
     stats.dataset.count = String(stats.children.length);

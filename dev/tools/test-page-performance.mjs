@@ -55,7 +55,7 @@ function harness({ binding = 'newest', running = false, options: extraOptions = 
         createCardView, createYearSnapshot, sameYearSnapshot, cardBeforeUpgrade, stripCustomArt, tagged: () => ({ log() {} }), STR };
     const Page = new Function(...Object.keys(deps), source + '\nreturn Page;')(...Object.values(deps));
     function render(patch = {}) { state = { ...state, ...patch }; listener?.(); cursor = 0; effects = []; classes = []; Page(); for (const effect of effects) effect(); }
-    return { render, books, introduced, upgraded, setOptions: patch => Object.assign(options, patch), get state() { return state; },
+    return { render, books, introduced, upgraded, dispatched, setOptions: patch => Object.assign(options, patch), get state() { return state; },
         notify: detail => listeners.get('ac:update-notice')?.({ detail }), opens: () => dispatched.filter(type => type === 'ac:update-open').length,
         reads: () => yearReads, sorts: () => sorts, classes: () => classes };
 }
@@ -176,6 +176,24 @@ test('metadata patches do not regroup years and sequential manual dates reorder 
     assert.deepEqual(h.books[0].replacements.at(-1).map(c => c.appid), [2, 1]);
     h.render({ dates: { ...h.state.dates, running: false } });
     assert.equal(h.books[0].replacements.length, 1);
+});
+
+test('only a completed batch of new cards triggers the bottom bar celebration', async () => {
+    const h = harness();
+    const celebrations = () => h.dispatched.filter(type => type === 'ac:cards-introduced').length;
+    h.render();
+    assert.equal(celebrations(), 0);
+    h.render({ cards: [...h.state.cards, {appid:3,name:'C',completedAt:2025}, {appid:4,name:'D',completedAt:2026}],
+        intro: { appids:[3,4],ready:true } });
+    assert.equal(celebrations(), 0);
+    h.books.at(-1).completeIntro(true);
+    await Promise.resolve();
+    h.render();
+    assert.equal(celebrations(), 1);
+    h.render({ cards: [...h.state.cards,{appid:5,name:'E',completedAt:2027}], intro:{appids:[5],ready:true} });
+    h.books.at(-1).completeIntro(false);
+    await Promise.resolve();
+    assert.equal(celebrations(), 1);
 });
 
 test('new cards remain hidden until ready and introduce only once', async () => {

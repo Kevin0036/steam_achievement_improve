@@ -762,7 +762,8 @@ export async function requestGlobalAchievements(appid, { signal, expectedTotal }
             if (result?.GetEResult() === 1) {
                 let rows = result.Body().toObject().achievements;
                 if (Array.isArray(rows) && rows.length) {
-                    rows = rows.filter((row) => row.internal_name && !row.archived);
+                    // 名称可能重复或为空，有唯一内部编号时以编号识别成就。
+                    rows = rows.filter(row => !row.archived && (row.internal_name || Number.isInteger(row.internal_key)));
                     // Games may add achievements after the collection was completed.
                     // Classify the confirmed unlocked collection, never an arbitrary schema slice.
                     if (Number.isInteger(expectedTotal) && rows.length > expectedTotal) {
@@ -787,16 +788,36 @@ export async function requestGlobalAchievements(appid, { signal, expectedTotal }
                     }
                     const unique = new Map();
                     for (const row of rows) {
-                        if (!row.internal_name || row.archived) continue;
+                        const id = Number.isInteger(row.internal_key) ? row.internal_key : row.internal_name;
                         const raw = row.player_percent_unlocked;
                         const pct = (typeof raw === 'number' || typeof raw === 'string' && raw.trim() !== '')
                             ? Number(raw) : NaN;
-                        unique.set(row.internal_name, {
-                            strID: row.internal_name,
+                        unique.set(id, {
+                            strID: row.internal_name || String(id),
                             flAchieved: Number.isFinite(pct) && pct >= 0 && pct <= 100 ? pct : undefined,
                         });
                     }
-                    if (unique.size) return { rgAchievements: [...unique.values()], source: 'player-service' };
+                    if (unique.size) {
+                        const live = [...unique.values()];
+                        // 仅在同一应用的本地表与已确认总数、在线 ID 都一致时补缺，不把新增或 DLC 条目混入。
+                        if (Number.isInteger(expectedTotal) && live.length <= expectedTotal
+                            && (live.length < expectedTotal || live.some(item => item.flAchieved == null))) {
+                            const cached = await requestCachedAchievements(appid, { signal });
+                            const byName = new Map(live.map(item => [item.strID, item]));
+                            const local = cached?.rgAchievements;
+                            if (local?.length === expectedTotal && byName.size === live.length
+                                && local.filter(item => byName.has(item.strID)).length === live.length) {
+                                return {
+                                    rgAchievements: local.map(item => {
+                                        const fresh = byName.get(item.strID);
+                                        return fresh?.flAchieved != null ? fresh : item;
+                                    }),
+                                    source: 'player-service+achievementmap',
+                                };
+                            }
+                        }
+                        return { rgAchievements: live, source: 'player-service' };
+                    }
                 }
             } else {
                 out.log(`读取 ${appid} 的全球完成率失败：eresult-${result?.GetEResult?.() ?? 'none'}`);
