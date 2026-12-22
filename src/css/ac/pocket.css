@@ -1,0 +1,39 @@
+/* ============================================================================
+ * 成就收藏册 · 透明护卡袋
+ * ----------------------------------------------------------------------------
+ * 换掉「开窗卡纸」那圈斜切边框：卡直接放在内页上，外面是一张热压封边的透明膜。
+ * 膜仍然是每页一层（.ac-page__film），图在 pocketfilm.css；这里只管怎么摆、多亮。
+ * 绷紧线和角褶只贴在有卡的袋上，空袋是一张平膜。
+ * 选择器写两遍 :root 是为了压过 book.css 里开窗卡纸的那几条。
+ * ==========================================================================*/
+
+:root:root:not([data-ac-film="off"]) .ac-book { --win-ri: 2.96cqh; }
+:root:root:not([data-ac-film="off"]) .ac-book[data-per-page="4"] { --win-ri: 1.4cqh; }
+
+/* 边框撤掉，换成卡片压在纸上的一圈接触阴影 */
+:root:root:not([data-ac-film="off"]) .ac-slot { background: none; }
+:root:root:not([data-ac-film="off"]) .ac-slot::after {
+    inset: 0;
+    border: 0;
+    border-radius: var(--win-ri);
+    background: rgb(0 0 0 / 0.3);
+    box-shadow: 0 0 0.5cqh 0.1cqh rgb(0 0 0 / 0.6), 0.5cqh 0.75cqh 1.5cqh 0.1cqh rgb(0 0 0 / 0.55);
+}
+/* 空袋：没有卡撑着，只剩膜和底下的纸 */
+:root:root:not([data-ac-film="off"]) .ac-cardpack .ac-book .ac-slot--empty { background: none; box-shadow: none; }
+:root:root:not([data-ac-film="off"]) .ac-cardpack .ac-book .ac-slot--empty::after { border: 0; background: rgb(0 0 0 / 0.14); box-shadow: none; }
+/* 抽走卡以后同样是一只空袋 */
+:root:root:not([data-ac-film="off"]) .ac-slot[data-inspecting] { background: rgb(0 0 0 / 0.16); }
+:root:root:not([data-ac-film="off"]) .ac-slot[data-inspecting]::after { background: none; box-shadow: none; }
+
+:root:root:not([data-ac-film="off"]) .ac-book .ac-page__film {
+    --film-band: 0.045;
+    --sheet: 0.8;
+    background: none;
+    -webkit-mask: none;
+    mask: none;
+}
+:root:root:not([data-ac-film="off"]) .ac-page__film::before { opacity: var(--sheet); }
+/* 袋口朝书脊：图按右页画，左页把图翻过来（只翻图，反光带的方向不变） */
+:root:root:not([data-ac-film="off"]) :is(.ac-page--left, .ac-intro-film[data-side="left"] > div) > .ac-page__film::before { transform: scaleX(-1); }
+:root:root:not([data-ac-film="off"]) .ac-page__film::after { content: none; }

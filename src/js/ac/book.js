@@ -39,6 +39,9 @@
  */
 
 import STR from './strings.js';
+import { createBookCover } from './bookcover.js';
+import { ARC, FORGE, createIntroGl, playArcIntro, playForgeIntro } from './introgl.js';
+import { addRim } from './cardrim.js';
 import { inspectCard, watchPull } from './inspect.js';
 import { artImage, createCardBack, createCardFront, createCardStats, createSetsRule, formatSerial, formatSerialRange, frontArtUrls, setCardStats, startPageSparkles } from './cardview.js';
 import { applyCoverEdit, flushCoverEdits, getBack, getFront, resetCover, setBack, setCoverOverrides, setFront } from './coveredit.js';
@@ -46,7 +49,7 @@ import { getTone, peekTone, toneToCss } from './tone.js';
 import { createYearPage, normalizeSelection, openYearPicker, yearKeyOf, yearLabel } from './yearpages.js';
 import { createTreePage, treeTypeName } from './treepage.js';
 import { createYearIndex, createYearMonths } from './yearfill.js';
-import { FIRE, HEAVY_LAND_AT, introTierOf, LIGHTNING, nextFastAct, playFireIntro, playHeavyIntro, playLightningIntro } from './introfx.js';
+import { FIRE, HEAVY_LAND_AT, introTierOf, LIGHTNING, nextFastAct, playFireIntro, playHeavyIntro, playLightningIntro, seatNudge, STANDARD, STANDARD_FLY_AT, STANDARD_LAND_AT } from './introfx.js';
 import { createIntroSound } from './introsound.js';
 import { playUpgrade, upgradeOrbCount, upgradeSteps, upgradeTimeline } from './upgradefx.js';
 import { cardBeforeUpgrade } from './model.js';
@@ -93,12 +96,25 @@ const COVER_ZOOM_STEP = 100;
 const MAX_INTRO = 3;
 /** 单页一张时的卡槽高度（cqh），入册动画用它把长度单位换算回卡片尺度 */
 const SLOT_HEIGHT_CQH = 74;
-/** 入册动画的时间轴（ms）：浮现 → 翻面 → 停顿 → 落槽 */
-const INTRO = { appear: 520, flipAt: 560, flip: 900, hold: 380, fly: 780 };
-const STANDARD_LAND_AT = INTRO.flipAt + INTRO.flip + INTRO.hold + INTRO.fly * 0.84;
-
 /** 卡片插画在卡面上露出部分的宽高比，供取色时裁出同一块区域 */
 const ART_VISIBLE_RATIO = 1.25;
+
+const TURN_PULL = 3; // 翻页时外沿被手拽着往上翘的角度（deg），翻到一半最明显
+const TURN_EASE = 'cubic-bezier(0.55, 0.05, 0.25, 1)'; // 同 tokens.css 的 --ac-ease-page
+
+/**
+ * 一叶从 from 翻到 to（度）。中途带一点斜切：靠书脊的边钉住，外沿被拽着先走，
+ * 看起来是捏着书角翻过去的，而不是一块硬板在转。只多几个关键帧，不多任何图层。
+ */
+function leafFrames(from, to, pull) {
+    const frames = [];
+    for (let i = 0; i <= 10; i += 1) {
+        const p = i / 10;
+        const lift = Math.sin(Math.PI * p) * pull * (to < 0 || from < 0 ? -1 : 1);
+        frames.push({ transform: `rotateY(${(from + (to - from) * p).toFixed(3)}deg) skewY(${lift.toFixed(3)}deg)` });
+    }
+    return frames;
+}
 
 function el(doc, tag, className, attrs) {
     const node = doc.createElement(tag);
@@ -146,6 +162,8 @@ function setBlockDepth(block, leaves, total) {
  * @param {(position: {page: number, appid: number|null}) => void} [options.onPage] 每次翻页停稳后回调
  * @param {boolean} [options.readOnly] 只读模式：关闭封面编辑器与年份页选择器（借阅室）
  * @param {Record<number, {front?: object, back?: object}>} [options.coverOverrides] 快照里的封面取景
+ * @param {boolean} [options.startClosed] 打开时停在合上的封面；没给时直接摊开
+ * @param {() => ('wall'|'foil')} [options.coverStyle] 封面样式；设置改了以后调 refreshCover()
  * @param {?{name?: string, sprites: Record<string, string>, credit?: string, lines?: string[]}} [options.petHouse]
  *        装了桌宠插件时传入：「未完待续」换成成就小屋（pethouse.js）；不传保持原样
  * @returns {{ destroy(): void, turn(dir: 1|-1): void, goTo(index: number): void,
@@ -156,7 +174,7 @@ function setBlockDepth(block, leaves, total) {
  *             get pageCount(): number, get yearSelections(): object,
  *             get position(): {page: number, appid: number|null} }}
  */
-export function createBook(container, { cards, owner = {}, perPage: requestedPerPage = 1, binding = 'sequential', showStats = true, yearPages = false, yearTree = false, yearTargets = null, yearIndex = false, yearSelections = null, introSound = null, introFastStyle = null, onYearChange = null, initial = null, onPage = null, readOnly = false, coverOverrides = null, petHouse = null }) {
+export function createBook(container, { cards, owner = {}, perPage: requestedPerPage = 1, binding = 'sequential', showStats = true, yearPages = false, yearTree = false, yearTargets = null, yearIndex = false, yearSelections = null, introSound = null, introFastStyle = null, onYearChange = null, initial = null, onPage = null, readOnly = false, coverOverrides = null, petHouse = null, startClosed = false, coverStyle = () => 'wall' }) {
     const doc = container.ownerDocument;
     const win = doc.defaultView;
     const perPage = Number(requestedPerPage) === 4 ? 4 : 1;
@@ -350,6 +368,16 @@ export function createBook(container, { cards, owner = {}, perPage: requestedPer
         return -1;
     }
     const spreadOfIndex = (index) => spreadByIndex.get(index) ?? 0;
+    /**
+     * 找回「这张卡排在最前面」的那一开，和 currentPosition() 记位置的口径一致。
+     * 单页一张时同一张卡正反两面各占一开，只按卡找会差一页，每次重开都往回退一点。
+     */
+    function spreadLedBy(index, hint = null) {
+        const at = clampLeaf(spreadOfIndex(index));
+        const near = [at, at - 1, at + 1].map(clampLeaf);
+        if (Number.isFinite(hint)) near.unshift(clampLeaf(hint));
+        return near.find((spread) => firstCardAtSpread(spread) === index) ?? at;
+    }
 
     /** 当前对开页露出的年份 / 年度最爱 / 年度之树（左右可能同时有；没有就返回空数组） */
     function specialFacesAtSpread(spread) {
@@ -377,7 +405,7 @@ export function createBook(container, { cards, owner = {}, perPage: requestedPer
     {
         // 上次看到的那一页：appid 优先（换每页数量 / 卡片重排后仍然落在同一张卡上），页码兜底
         const found = initial?.appid != null ? list.findIndex((c) => c.appid === initial.appid) : -1;
-        if (found >= 0) k = spreadOfIndex(found);
+        if (found >= 0) k = spreadLedBy(found, initial.page);
         else if (Number.isFinite(initial?.page)) k = clampLeaf(initial.page);
     }
     let busy = false;
@@ -399,6 +427,8 @@ export function createBook(container, { cards, owner = {}, perPage: requestedPer
     const flying = new Set();
     /** 入册音效：第一次入册时才创建 */
     let introAudio = null;
+    /** 火和电的显卡画布：undefined = 还没试过，null = 这台机器用不了 */
+    let introGl;
     /** 书签正在被拉住 / 正在播放快速翻阅 */
     let pull = null;
     let riffleStage = null;
@@ -937,6 +967,7 @@ export function createBook(container, { cards, owner = {}, perPage: requestedPer
     function jumpToYear(key) {
         if (inspection) return;
         if (!tabsMode || disposed || busy || introducing || coverEditor || riffleStage) return;
+        uncover();
         const entry = yearEntries.find((item) => item.key === key);
         if (!entry) return;
         resetWheel();
@@ -1059,7 +1090,7 @@ export function createBook(container, { cards, owner = {}, perPage: requestedPer
      */
     function currentPosition() {
         const total = pageCount();
-        const page = Math.min(k, total);
+        const page = Math.min(openTo ?? k, total);
         if (specialFacesAtSpread(page).length > 0) return { page, appid: null };
         const index = firstCardAtSpread(page);
         return { page, appid: index >= 0 ? list[index].appid : null };
@@ -1070,8 +1101,18 @@ export function createBook(container, { cards, owner = {}, perPage: requestedPer
         house?.setActive(!riffleStage && Math.min(k, pageCount()) >= pageCount());
     }
 
+    /** 停在书的两端：下一步多半是合书，趁空把封面 / 封底拼好 */
+    function warmCover() {
+        const face = readOnly ? null : coverPast(-1) ?? coverPast(1);
+        if (!face) return;
+        later(() => {
+            if (!disposed && !flight && !riffleStage && !introducing && (coverPast(-1) ?? coverPast(1)) === face) bookCover.warm(face);
+        }, 260);
+    }
+
     function notifyPage() {
         if (disposed) return;
+        warmCover();
         syncHouse();
         try {
             onPage?.(currentPosition());
@@ -1110,10 +1151,98 @@ export function createBook(container, { cards, owner = {}, perPage: requestedPer
         else album.style.setProperty('--ac-turn', `${ms}ms`);
     }
 
+    /* ── 封面和封底：扉页再往前、最后一页再往后翻一页就把书合上 ─────────────────────────────── */
+
+    const bookCover = createBookCover({
+        doc, book, board, owner, showStats, sequential, reduceMotion, play, later,
+        pageOf: (face) => (face === 'front' ? titlePage : endPage),
+        blockOf: (side) => (side === 'left' ? leftBlock : rightBlock),
+        behind: () => [pages, ...(tabStrips ? [tabStrips.left, tabStrips.right] : [])],
+        coverStyle,
+        getCards: () => list.filter((card) => !hidden.has(card.appid)), // 还没入册的卡先不上封面
+        onRequestOpen: () => openCover(),
+    });
+    /** 卡片资料是一张一张补上来的：攒一会儿再重画封面 */
+    let coverStale = false;
+    function refreshCoverSoon() {
+        if (!bookCover.shut || coverStale) return;
+        coverStale = true;
+        later(() => {
+            coverStale = false;
+            if (!disposed) bookCover.refresh();
+        }, 200);
+    }
+    /** 滚轮停稳在扉页多久之后，再滚一格才算要合上书：一口气滚到头不会顺手把书关了 */
+    let restedAt = 0;
+    /**
+     * 合着时书其实停在扉页（k = 0），这里记着翻开以后该接着快翻到第几页；没有就是 null。
+     * 对外报的页码也以它为准，不然停在封面的时候会把「上次看到哪」冲掉。
+     */
+    let openTo = null;
+    /** 书合着时换了页码：封面朝上就停在扉页，页码记到 openTo；封底朝上就跟到最后一页 */
+    function parkAtCover() {
+        if (bookCover.face === 'back') {
+            openTo = null;
+            k = pageCount();
+            return;
+        }
+        openTo = k || null;
+        k = 0;
+    }
+
+    async function openCover() {
+        if (disposed || busy || inspection || !bookCover.shut) return false;
+        busy = true;
+        resetWheel();
+        const focusAfter = album.contains(doc.activeElement);
+        await bookCover.open();
+        busy = false;
+        if (disposed) return false;
+        restedAt = win.performance.now();
+        afterTurn(focusAfter);
+        if (openTo !== null) {
+            const target = clampLeaf(openTo);
+            openTo = null;
+            if (target !== k) riffleTo(target);
+        }
+        return true;
+    }
+    async function closeCover(face = 'front') {
+        // 借阅室里翻的是朋友的册子，没有封面和封底
+        if (disposed || readOnly || busy || inspection || bookCover.shut || k !== (face === 'front' ? 0 : pageCount()) || introducing || coverEditor || riffleStage) return false;
+        prepareTurn();
+        const focusAfter = album.contains(doc.activeElement);
+        busy = true;
+        resetWheel();
+        await bookCover.close(face);
+        busy = false;
+        if (disposed) return false;
+        live.textContent = face === 'front' ? STR.book.coverStatus : STR.book.backStatus;
+        if (focusAfter) bookCover.focus();
+        return true;
+    }
+    /** 要直接跳到某一页：封面不演动画，立刻让开。开合途中不打断 */
+    function uncover() {
+        openTo = null;
+        if (bookCover.shut && !busy) bookCover.openNow();
+    }
+
+    /** 往 dir 再翻一页就出了书页：返回那一头的封面 / 封底 */
+    const coverPast = (dir) => (dir < 0 && k === 0 ? 'front' : dir > 0 && k === pageCount() ? 'back' : null);
+
     function turn(dir) {
         if (inspection) return;
         stopDrag();
         if (busy || disposed || introducing || coverEditor) return;
+        if (bookCover.shut) {
+            if (dir === (bookCover.face === 'front' ? 1 : -1)) openCover();
+            return;
+        }
+        const face = coverPast(dir);
+        if (face) {
+            closeCover(face);
+            return;
+        }
         const focusAfter = album.contains(doc.activeElement);
         flip(dir).then((moved) => {
             if (moved) afterTurn(focusAfter);
@@ -1193,7 +1322,20 @@ export function createBook(container, { cards, owner = {}, perPage: requestedPer
                     await flight.done;
                     continue;
                 }
-                if (!launchLeaf(wheelQueue.shift())) {
+                const step = wheelQueue.shift();
+                if (bookCover.shut) {
+                    resetWheel();
+                    if (step === (bookCover.face === 'front' ? 1 : -1)) await openCover();
+                    continue;
+                }
+                const face = flight ? null : coverPast(step);
+                if (face && !readOnly) {
+                    const rested = win.performance.now() - restedAt > 260;
+                    resetWheel();
+                    if (rested) await closeCover(face);
+                    continue;
+                }
+                if (!launchLeaf(step)) {
                     // 已经到书的两端：剩下的排队页作废，下一格可以立刻往回翻
                     resetWheel();
                     return;
@@ -1308,9 +1450,7 @@ export function createBook(container, { cards, owner = {}, perPage: requestedPer
         const shades = new Set();
         lightLeaf(leaf, dir, timing, shades);
         const anim = leaf.animate(
-            dir > 0
-                ? [{ transform: 'rotateY(0deg)' }, { transform: `rotateY(${turned}deg)` }]
-                : [{ transform: `rotateY(${turned}deg)` }, { transform: 'rotateY(0deg)' }],
+            dir > 0 ? leafFrames(0, turned, TURN_PULL * 0.8) : leafFrames(turned, 0, TURN_PULL * 0.8),
             { ...timing, fill: 'both' },
         );
         animations.add(anim);
@@ -1343,6 +1483,7 @@ export function createBook(container, { cards, owner = {}, perPage: requestedPer
                     return;
                 }
                 endFlight(run);
+                restedAt = win.performance.now();
                 layout();
                 // 连滚期间只在最终落页还焦，期间用户点了别处就不再抢回。
                 afterTurn(run.fromCard && doc.activeElement === album);
@@ -1407,6 +1548,8 @@ export function createBook(container, { cards, owner = {}, perPage: requestedPer
         // 先让浏览器记住起点，再切换终点，transition 才会生效
         void leaf.offsetWidth;
         leaf.toggleAttribute('data-turned', dir > 0);
+        const turned = sequential ? -180 : 180;
+        play(leaf, dir > 0 ? leafFrames(0, turned, TURN_PULL) : leafFrames(turned, 0, TURN_PULL), { duration, easing: TURN_EASE, fill: 'none' });
 
         return new Promise((resolve) => {
             later(() => {
@@ -1886,7 +2029,7 @@ export function createBook(container, { cards, owner = {}, perPage: requestedPer
 
     function inspect(source) {
         stopDrag();
-        if (inspection || busy || disposed || introducing || coverEditor || riffleStage || pull || flight) return;
+        if (inspection || busy || disposed || introducing || coverEditor || riffleStage || pull || flight || bookCover.shut) return;
         if (!source?.isConnected || source.tabIndex !== 0 || !source.closest('.ac-slot')) return;
         cancelCoverHold();
         resetWheel();
@@ -1906,6 +2049,7 @@ export function createBook(container, { cards, owner = {}, perPage: requestedPer
     function jumpToCard(index) {
         if (inspection) return;
         if (busy || disposed || introducing) return;
+        uncover();
         resetTilt();
         k = clampLeaf(spreadOfIndex(index));
         layout();
@@ -2068,9 +2212,14 @@ export function createBook(container, { cards, owner = {}, perPage: requestedPer
         return leaf;
     }
 
-    async function riffleToFarEnd() {
+    function riffleToFarEnd() {
         if (disposed || introducing || busy || riffleStage || coverEditor) return;
-        const target = riffleTarget();
+        if (bookCover.shut) openCover();
+        else riffleTo(riffleTarget());
+    }
+
+    async function riffleTo(target) {
+        if (disposed || introducing || busy || riffleStage || coverEditor) return;
         const focusAfter = album.contains(doc.activeElement);
         resetTilt();
         if (target === k) {
@@ -2242,7 +2391,10 @@ export function createBook(container, { cards, owner = {}, perPage: requestedPer
     ribbon.addEventListener('keydown', onRibbonKeyDown);
     win.addEventListener('resize', onWindowResize, { passive: true });
 
+    // 停在封面：原本该摊开的那一页先记着，翻开以后快翻过去
+    if (startClosed) parkAtCover();
     layout();
+    if (startClosed) bookCover.shutNow();
     syncHouse();
 
     /* ── 新卡入册 ─────────────────────────────────────────────────────── */
@@ -2331,6 +2483,18 @@ export function createBook(container, { cards, owner = {}, perPage: requestedPer
      * 读取入册物理来处。只有 html[data-ac-origin=a|b|c] 是显式选择，其余（含没有属性的正式默认）都返回 'default'：
      * 标准档走原版流畅演出，厚重档走来处 B（卡套抽出）。
      */
+    /** 见 fly() 里的 env.lane：同一页里正上方还有卡槽才需要让路 */
+    function laneOf(slot, at) {
+        const page = slot.closest('.ac-page');
+        const above = [...page.querySelectorAll('.ac-slot')].some((other) => {
+            const box = other.getBoundingClientRect();
+            return box.bottom <= at.top + 1 && box.left < at.right && box.right > at.left;
+        });
+        if (!above) return 0;
+        const box = page.getBoundingClientRect();
+        return at.left + at.right > box.left + box.right ? 1 : -1;
+    }
+
     function introOriginOf() {
         const value = doc.documentElement?.dataset?.acOrigin?.toLowerCase();
         return value === 'a' || value === 'b' || value === 'c' ? value : 'default';
@@ -2338,8 +2502,7 @@ export function createBook(container, { cards, owner = {}, perPage: requestedPer
 
     /**
      * 一张新卡入册。按游玩时长分三档（见 introfx.js）：闪电、标准、厚重。
-     * 标准档（无显式来处，正式默认）：原版演出，背面朝上从书中央浮现 → 翻到正面（星芒炸开、流光扫过）→ 落进卡槽。
-     * 标准档（显式 a/b/c）：背面朝上按物理来处进场 → 翻到正面 → 末段侧开入膜落槽。
+     * 标准档：背面朝上从书中央浮现（显式 a/b/c 时按物理来处进场）→ 翻到正面（星芒炸开、流光扫过）→ 从侧面的袋口插进膜下。
      * 厚重档：默认来处 B；显式 a/b/c 时按所选来处。
      * 两种装订都把完整正面放在右页，落下去不用再翻一次。
      */
@@ -2388,6 +2551,12 @@ export function createBook(container, { cards, owner = {}, perPage: requestedPer
         sheen.append(el(doc, 'i'));
         front.firstChild.append(sheen);
         flipper.append(front, back);
+        // 翻面时看得见的卡边。正面留在原平面上，落槽那一刻和真卡严丝合缝
+        if (introTierOf(card) !== 'fast') {
+            const rim = addRim(flipper, { width: at.width, height: at.height, offset: 'behind' });
+            rim.light(0, -30);
+            back.style.transform = `translateZ(${-rim.depth}px) rotateY(180deg)`;
+        }
         mover.append(shadow, flipper);
         stage.append(mover);
         applyTone(front, card);
@@ -2402,6 +2571,7 @@ export function createBook(container, { cards, owner = {}, perPage: requestedPer
 
         const clearInserting = () => {
             slot.removeAttribute('data-inserting');
+            slot.removeAttribute('data-seated');
             film?.removeAttribute('data-inserting');
         };
 
@@ -2423,12 +2593,16 @@ export function createBook(container, { cards, owner = {}, perPage: requestedPer
         };
 
         try {
-            await imagesReady(stage);
-            if (disposed) return;
-
             const tier = introTierOf(card);
             // 快速通关有两种演出轮流播，音效跟着演出走
             const act = tier === 'fast' ? (introFastStyle?.() ?? nextFastAct(win)) : tier;
+            // 等图的同时把着色器编译好；显卡画布用不了时退回 introfx.js 的 canvas 版
+            const wantGl = tier === 'fast';
+            if (introGl?.lost) introGl = undefined; // 显卡上下文丢了，换一块新的
+            if (wantGl && introGl === undefined) introGl = createIntroGl(doc);
+            const [, glReady] = await Promise.all([imagesReady(stage), wantGl && introGl ? introGl.warm(act === 'fire' ? 'fire' : 'bolt') : false]);
+            if (disposed) return;
+
             const origin = introOriginOf();
             stage.style.visibility = '';
             book.insertBefore(veil, stage);
@@ -2465,7 +2639,7 @@ export function createBook(container, { cards, owner = {}, perPage: requestedPer
 
             /**
              * 物理来处（标准 / 厚重共用，不用 opacity:0）：A 书下沿递入、B 玻璃纸卡套抽出、C 高处落影。
-             * 无显式来处（'default'）时只有厚重档会走到这里，默认取 B；标准档走原版演出，不经过这里。
+             * 无显式来处（'default'）时厚重档取 B；标准档用原来的开场：从书中央浮现，不带来处。
              */
             const startOrigin = ({ appear, end, heavy }) => {
                 const kind = origin === 'default' ? 'b' : origin;
@@ -2474,6 +2648,23 @@ export function createBook(container, { cards, owner = {}, perPage: requestedPer
                 const sOp = heavy ? 0.82 : 0.78;
                 const holdPose = pose(cx, cy, 1.1, heavy ? -1.2 : -2.5);
                 const endShadowEase = heavy ? 'cubic-bezier(.6,0,.4,1)' : 'linear';
+
+                if (origin === 'default' && !heavy) {
+                    const lying = `translate(${sDx}px, ${sDy}px) scale(1, 1)`;
+                    return {
+                        sDx,
+                        sDy,
+                        sOp,
+                        moverFrames: [
+                            { transform: pose(cx, cy + 12 * u, 0.66, -7), opacity: 0, offset: 0, easing: 'cubic-bezier(.2,.8,.2,1)' },
+                            { transform: holdPose, opacity: 1, offset: appear / end, easing: 'ease-in-out' },
+                        ],
+                        shadowFrames: [
+                            { opacity: 0, transform: lying, offset: 0 },
+                            { opacity: sOp, transform: lying, offset: appear / end, easing: endShadowEase },
+                        ],
+                    };
+                }
 
                 if (kind === 'b') {
                     /*
@@ -2670,21 +2861,24 @@ export function createBook(container, { cards, owner = {}, perPage: requestedPer
                     slot.setAttribute('data-inserting', '');
                     film?.setAttribute('data-inserting', '');
                 }, insertAt, flyTimers);
+                // 卡插到位，膜才被撑起来（pocket.css 的绷紧线和角褶）
+                later(() => {
+                    if (!disposed && !cleaned) slot.setAttribute('data-seated', '');
+                }, seatAt, flyTimers);
 
                 // 膜下真卡：只平移倾斜层，卡盒按窗口静态裁切。插入前停在袋口外（整张在窗口外，裁满不可见），
-                // 显隐也写进同一个动画，和替身同一帧切换，不依赖计时器
+                // 提前 120ms 显出来，那时还裁得一点不剩
                 const tilt = realCard?.querySelector('.ac-card__tilt');
                 if (tilt) {
+                    // 位移和显隐分成两条动画：混在一起就只能在主线程跑，会比替身慢一帧，袋口两边对不上
                     const showAt = Math.max(0, insertAt - 120);
-                    const tiltFrames = [
-                        { translate: `${r3(ready)}px 0px`, scale: '1', visibility: 'hidden', offset: 0 },
-                        { translate: `${r3(ready)}px 0px`, scale: '1', visibility: 'hidden', offset: showAt / end },
-                        { translate: `${r3(ready)}px 0px`, scale: '1', visibility: 'visible', offset: Math.min(insertAt, showAt + 1) / end },
+                    playLocal(tilt, [
+                        { translate: `${r3(ready)}px 0px`, scale: '1', offset: 0 },
                         ...grid
                             .filter((t) => t >= insertAt)
-                            .map((t) => ({ translate: `${Xs.get(t)}px 0px`, scale: `${r3(S(t))}`, visibility: 'visible', offset: t / end })),
-                    ];
-                    playLocal(tilt, tiltFrames, { duration: end });
+                            .map((t) => ({ translate: `${Xs.get(t)}px 0px`, scale: `${r3(S(t))}`, offset: t / end })),
+                    ], { duration: end });
+                    playLocal(tilt, [{ visibility: 'hidden' }, { visibility: 'hidden', offset: showAt / end }, { visibility: 'visible', offset: Math.min(insertAt, showAt + 1) / end }, { visibility: 'visible' }], { duration: end });
                 }
 
                 // 斜切边接触影：落底瞬间收紧
@@ -2749,13 +2943,12 @@ export function createBook(container, { cards, owner = {}, perPage: requestedPer
             };
 
             const playStandard = () => {
-                const { appear, flipAt, flip: flipMs, hold, fly: flyMs } = INTRO;
+                const { appear, flipAt, flip: flipMs, fly: flyMs } = STANDARD;
                 const revealAt = flipAt + flipMs * 0.5;
-                const flyAt = flipAt + flipMs + hold;
+                const flyAt = STANDARD_FLY_AT;
                 const end = flyAt + flyMs;
-                // 标准档（显式来处，只在预览里）：落向纸面 0.5、过袋口进膜 ≥280ms、落底回弹收尾
-                const insertAt = flyAt + flyMs * 0.5;
-                const seatAt = flyAt + flyMs * 0.88;
+                const insertAt = flyAt + flyMs * STANDARD.insert;
+                const seatAt = STANDARD_LAND_AT;
                 const reboundAt = seatAt + (end - seatAt) * 0.45;
                 const sparks = sparkBurst(u, revealAt - 60);
                 book.insertBefore(sparks, stage);
@@ -2773,6 +2966,7 @@ export function createBook(container, { cards, owner = {}, perPage: requestedPer
                     lift: { dx: entry.sDx, dy: entry.sDy, op: entry.sOp },
                     wobble: -0.6,
                 });
+                seatNudge(playLocal, book, { dir: ins.dir, u, landAt: seatAt, amount: 0.28, duration: 380 });
 
                 playLocal(veil, [{ opacity: 0 }, { opacity: 1, offset: at01(appear) }, { opacity: 1, offset: at01(flyAt) }, { opacity: 0, offset: at01(insertAt) }, { opacity: 0 }], {
                     duration: end,
@@ -2832,81 +3026,27 @@ export function createBook(container, { cards, owner = {}, perPage: requestedPer
             };
 
             /**
-             * 标准档原版演出（无显式来处时的正式默认）：与 HEAD 的 playStandard 同一套时间轴、淡入曲线和落点，
-             * 没有新来处、没有入膜插入，也不设 data-inserting。落点是卡槽正中：0.84 处缩到 0.975，收尾回 1。
+             * 火和电是直接在卡槽上现身的，替身整段都压在膜外面。收尾前把膜淡进来，
+             * 换回真卡的那一帧膜已经盖好了，不会突然多出一层反光。
              */
-            const playStandardClassic = () => {
-                const { appear, flipAt, flip: flipMs, hold, fly: flyMs } = INTRO;
-                const revealAt = flipAt + flipMs * 0.5;
-                const flyAt = flipAt + flipMs + hold;
-                const end = flyAt + flyMs;
-                const sparks = sparkBurst(u, revealAt - 60);
-                book.insertBefore(sparks, stage);
-                extras.push(sparks);
-
-                const at01 = (ms) => ms / end;
-
-                playLocal(veil, [{ opacity: 0 }, { opacity: 1, offset: at01(appear) }, { opacity: 1, offset: at01(flyAt) }, { opacity: 0 }], {
-                    duration: end,
-                    easing: 'linear',
-                });
-                playLocal(
-                    burst,
-                    [
-                        { opacity: 0, transform: 'translate(-50%, -50%) rotate(0deg) scale(0.55)' },
-                        { opacity: 0.5, transform: 'translate(-50%, -50%) rotate(6deg) scale(0.85)', offset: at01(appear) },
-                        { opacity: 1, transform: 'translate(-50%, -50%) rotate(16deg) scale(1.08)', offset: at01(revealAt + 120) },
-                        { opacity: 0.75, transform: 'translate(-50%, -50%) rotate(24deg) scale(1)', offset: at01(flyAt) },
-                        { opacity: 0, transform: 'translate(-50%, -50%) rotate(32deg) scale(1.2)' },
-                    ],
-                    { duration: end, easing: 'linear' },
-                );
-                playLocal(
-                    shadow,
-                    [
-                        { opacity: 0, transform: `translateY(${7 * u}px) scaleX(1)` },
-                        { opacity: 0.8, transform: `translateY(${6 * u}px) scaleX(1)`, offset: at01(flipAt), easing: 'cubic-bezier(.6,0,.4,1)' },
-                        { opacity: 0.8, transform: `translateY(${6 * u}px) scaleX(0.1)`, offset: at01(revealAt), easing: 'cubic-bezier(.6,0,.4,1)' },
-                        { opacity: 0.8, transform: `translateY(${6 * u}px) scaleX(1)`, offset: at01(flipAt + flipMs) },
-                        { opacity: 0.8, transform: `translateY(${6 * u}px) scaleX(1)`, offset: at01(flyAt), easing: 'cubic-bezier(.55,0,.25,1)' },
-                        { opacity: 0.4, transform: `translateY(${1 * u}px) scaleX(0.97)` },
-                    ],
-                    { duration: end },
-                );
-                playLocal(
-                    flipper,
-                    [
-                        { transform: 'rotateY(180deg)' },
-                        { transform: 'rotateY(180deg)', offset: at01(flipAt), easing: 'cubic-bezier(.62,0,.3,1)' },
-                        { transform: 'rotateY(-8deg)', offset: at01(flipAt + flipMs * 0.82), easing: 'ease-out' },
-                        { transform: 'rotateY(0deg)', offset: at01(flipAt + flipMs) },
-                        { transform: 'rotateY(0deg)' },
-                    ],
-                    { duration: end },
-                );
-                playLocal(sheen.firstChild, [{ transform: 'translateX(-160%) skewX(-18deg)' }, { transform: 'translateX(330%) skewX(-18deg)' }], {
-                    duration: 760,
-                    delay: flipAt + flipMs * 0.7,
-                    easing: 'cubic-bezier(.3,.1,.3,1)',
-                });
-                return playLocal(
-                    mover,
-                    [
-                        { transform: pose(cx, cy + 12 * u, 0.66, -7), opacity: 0, easing: 'cubic-bezier(.2,.8,.2,1)' },
-                        { transform: pose(cx, cy, 1.1, -2.5), opacity: 1, offset: at01(appear), easing: 'ease-in-out' },
-                        { transform: pose(cx, cy - 1.5 * u, 1.2, 0), opacity: 1, offset: at01(revealAt), easing: 'ease-in-out' },
-                        { transform: pose(cx, cy, 1.12, 0), opacity: 1, offset: at01(flipAt + flipMs) },
-                        { transform: pose(cx, cy, 1.12, 0), opacity: 1, offset: at01(flyAt), easing: 'cubic-bezier(.55,0,.25,1)' },
-                        { transform: pose(0, 0, 0.975, 0), opacity: 1, offset: at01(flyAt + flyMs * 0.84), easing: 'ease-out' },
-                        { transform: pose(0, 0, 1, 0), opacity: 1 },
-                    ],
-                    { duration: end },
-                );
+            const layFilm = (end) => {
+                const pageBox = film?.getBoundingClientRect();
+                if (!pageBox?.width) return;
+                const cover = el(doc, 'div', 'ac-intro-film', { 'aria-hidden': 'true' });
+                cover.dataset.side = slot.closest('.ac-page--left') ? 'left' : 'right';
+                cover.style.cssText = `left:${x}px;top:${y}px;width:${at.width}px;height:${at.height}px`;
+                const sheet = el(doc, 'div');
+                sheet.style.cssText = `left:${pageBox.left - at.left}px;top:${pageBox.top - at.top}px;width:${pageBox.width}px;height:${pageBox.height}px`;
+                sheet.append(film.cloneNode(true));
+                cover.append(sheet);
+                book.append(cover);
+                extras.push(cover);
+                playLocal(cover, [{ opacity: 0 }, { opacity: 1 }], { delay: end - 340, duration: 300, easing: 'ease-in-out', fill: 'both' });
             };
 
             if (introSound?.()) {
                 introAudio ??= createIntroSound(win);
-                const landAt = { lightning: LIGHTNING.land, fire: FIRE.land, heavy: HEAVY_LAND_AT, standard: STANDARD_LAND_AT }[act];
+                const landAt = { lightning: glReady ? ARC.land : LIGHTNING.land, fire: glReady ? FORGE.land : FIRE.land, heavy: HEAVY_LAND_AT, standard: STANDARD_LAND_AT }[act];
                 introAudio.play(act, landAt);
             }
             const env = {
@@ -2930,34 +3070,25 @@ export function createBook(container, { cards, owner = {}, perPage: requestedPer
                 cx,
                 cy,
                 u,
+                // 四卡页下面一排：头顶是上一排的卡，电光要从两侧的空白里下来。-1 走左边、1 走右边，0 从正上方
+                lane: laneOf(slot, at),
             };
-            // 标准档：无显式来处走原版演出，显式 a/b/c 才走新来处 + 入膜插入
-            const classic = act === 'standard' && origin === 'default';
             const acts = {
-                lightning: playLightningIntro,
-                fire: playFireIntro,
+                lightning: glReady ? (scene) => playArcIntro(scene, introGl) : playLightningIntro,
+                fire: glReady ? (scene) => playForgeIntro(scene, introGl) : playFireIntro,
                 heavy: playHeavyIntro,
-                standard: classic ? playStandardClassic : playStandard,
+                standard: playStandard,
             };
             const landed = acts[act](env);
+            if (act === 'fire') layFilm(glReady ? FORGE.end : FIRE.end);
+            if (act === 'lightning') layFilm(glReady ? ARC.end : LIGHTNING.end);
 
             await landed;
             if (disposed) return;
 
-            // 落槽：新来处的真卡已在膜下就位，原版演出则在这一刻现身；放行卡槽并撤去插入态，徽章上掠过一道光
+            // 落槽：真卡已在膜下就位；放行卡槽并撤去插入态，徽章上掠过一道光
             reveal();
             clearInserting();
-            if (classic) {
-                // 原版落槽：卡槽亮一圈金光（不进 extras，让它在 cleanup 之后自己放完）
-                const ring = el(doc, 'i', 'ac-intro-ring', { 'aria-hidden': 'true' });
-                ring.style.borderRadius = `${3 * u}px`;
-                ring.style.boxShadow = `0 0 0 ${0.35 * u}px rgba(255, 220, 120, 0.9), 0 0 ${4 * u}px ${1 * u}px rgba(255, 214, 89, 0.45)`;
-                slot.append(ring);
-                play(ring, [{ opacity: 0.95, transform: 'scale(1)' }, { opacity: 0, transform: 'scale(1.12)' }], {
-                    duration: 820,
-                    easing: 'cubic-bezier(.2,.8,.2,1)',
-                }).then(() => ring.remove());
-            }
             realCard?.setAttribute('data-shine', '');
             later(() => realCard?.removeAttribute('data-shine'), 1600);
 
@@ -3310,6 +3441,11 @@ export function createBook(container, { cards, owner = {}, perPage: requestedPer
             const start = () => {
                 if (disposed) return settle(false);
                 if (busy) return later(start, 120);
+                // 书还合着：先把封面翻开，新卡再入册
+                if (bookCover.shut) {
+                    openTo = null;
+                    return openCover().then(start, start);
+                }
                 introducing = true;
                 book.dataset.intro = '';
                 resetTilt();
@@ -3344,7 +3480,7 @@ export function createBook(container, { cards, owner = {}, perPage: requestedPer
         },
         /** 当前页码（0 = 从 No.001 摊开的第一页） */
         get page() {
-            return k;
+            return openTo ?? k;
         },
         get pageCount() {
             return pageCount();
@@ -3358,6 +3494,37 @@ export function createBook(container, { cards, owner = {}, perPage: requestedPer
             return currentPosition();
         },
         turn,
+        /** 合上，停在封面（只有摊在扉页时才动）或封底 closeCover('back')（只有摊在最后一页时才动）；翻开。都返回是否真的动了 */
+        closeCover,
+        openCover,
+        /** 等于拉一下书签：一口气翻到册子的另一头（新手引导用） */
+        riffleToEnd() {
+            if (!inspection) riffleToFarEnd();
+        },
+        /** 从任何一页直接回到合上的封面（或封底），不演中间的翻页。resumeAt：翻开后接着快翻到这一页 */
+        showCover(face = 'front', resumeAt = null) {
+            if (busy || disposed || introducing || coverEditor || riffleStage || inspection) return false;
+            resetWheel();
+            resetTilt();
+            openTo = face === 'front' && resumeAt ? clampLeaf(resumeAt) || null : null;
+            k = face === 'front' ? 0 : pageCount();
+            layout();
+            bookCover.openNow(); // 已经合着时重画一张
+            bookCover.shutNow(face);
+            notifyPage();
+            return true;
+        },
+        /** 封面样式改了：合着的话马上换 */
+        refreshCover() {
+            if (bookCover.shut) bookCover.refresh();
+        },
+        get isClosed() {
+            return bookCover.shut;
+        },
+        /** 合着时朝上的那一面：front / back，书开着是 null */
+        get closedFace() {
+            return bookCover.face;
+        },
         introduce,
         upgrade,
         /** 册子里有没有月份足迹（开了年份特殊页、至少有一年有完成日期才有） */
@@ -3373,6 +3540,7 @@ export function createBook(container, { cards, owner = {}, perPage: requestedPer
             if (busy || disposed || introducing || coverEditor || riffleStage) return false;
             const candidates = yearEntries.filter((entry) => entry.months != null);
             if (candidates.length === 0) return false;
+            uncover();
             const current = yearEntries.find((entry) => entry.key === currentYearKey());
             const entry = current?.months != null
                 ? current
@@ -3393,6 +3561,7 @@ export function createBook(container, { cards, owner = {}, perPage: requestedPer
         showNearestCards() {
             if (inspection) return false;
             if (busy || disposed || introducing || coverEditor || riffleStage || n === 0) return false;
+            uncover();
             for (let d = 0; d <= leafTotal; d += 1) {
                 for (const spread of d === 0 ? [k] : [k + d, k - d]) {
                     if (spread < 0 || spread > leafTotal) continue;
@@ -3416,6 +3585,7 @@ export function createBook(container, { cards, owner = {}, perPage: requestedPer
         goTo(index) {
             cancelInspection();
             if (busy || disposed || introducing) return;
+            uncover();
             resetTilt();
             const card = Math.max(0, Math.trunc(index) || 0);
             k = card >= n ? pageCount() : clampLeaf(spreadOfIndex(card));
@@ -3438,12 +3608,16 @@ export function createBook(container, { cards, owner = {}, perPage: requestedPer
                 // 完成日期补上后这张卡换了年份：分组和分叶都要重排
                 buildPagination();
                 k = clampLeaf(k);
+                if (openTo !== null) openTo = clampLeaf(openTo);
+                if (bookCover.face === 'back') k = pageCount();
                 renderTitleStats();
                 rebuild();
+                refreshCoverSoon();
                 notifyPage();
                 return true;
             }
             renderTitleStats();
+            refreshCoverSoon();
             for (const [li, leaf] of leaves) {
                 const spec = leafPlan[li];
                 for (const side of ['front', 'back']) {
@@ -3478,18 +3652,21 @@ export function createBook(container, { cards, owner = {}, perPage: requestedPer
                 k = 0;
             } else if (keepAppid != null) {
                 const anchorIndex = list.findIndex((c) => c.appid === keepAppid);
-                k = anchorIndex >= 0 ? clampLeaf(spreadOfIndex(anchorIndex)) : clampLeaf(k);
+                k = anchorIndex >= 0 ? spreadLedBy(anchorIndex, openTo ?? k) : clampLeaf(openTo ?? k);
             } else {
-                k = clampLeaf(k);
+                k = clampLeaf(openTo ?? k);
             }
+            if (bookCover.shut) parkAtCover();
             renderTitleStats();
             house?.refresh(list);
             rebuild();
+            refreshCoverSoon();
             notifyPage();
         },
         destroy() {
             cancelInspection();
             disposed = true;
+            bookCover.destroy();
             cancelWarmup();
             if (readOnly || coverOverrides) setCoverOverrides(null);
             cancelCoverHold();
@@ -3524,6 +3701,7 @@ export function createBook(container, { cards, owner = {}, perPage: requestedPer
             riffleStage = null;
             cancelFlight();
             introAudio?.destroy();
+            introGl?.destroy();
             house?.destroy();
             album.remove();
             leaves.clear();

@@ -45,7 +45,7 @@ test('款式表、设置默认值和 CSS 对得上；没选中的三款已移除
     const css = readFileSync(new URL('src/css/ac/albumstyles.css', THEME), 'utf8');
     const reading = readFileSync(new URL('src/js/ac/reading.js', THEME), 'utf8');
     const settings = readFileSync(new URL('plugin/src/settings.js', THEME), 'utf8');
-    const listed = [...reading.matchAll(/\{ id: '(\w+)', name:/g)].map((match) => match[1]);
+    const listed = [...reading.slice(reading.indexOf('ALBUM_STYLES'), reading.indexOf('COVER_STYLES')).matchAll(/\{ id: '(\w+)', name:/g)].map((match) => match[1]);
     assert.deepEqual(listed, ['grid', 'dots', 'astral', 'velvet']);
     assert.match(settings, /ALBUM_IDS = \['grid', 'dots', 'astral', 'velvet'\]/);
     for (const id of listed.slice(1)) assert.ok(css.includes(`[data-album="${id}"]`), `缺 ${id}`);
@@ -97,12 +97,13 @@ test('年度之树的代码还在：?tree=1 能走到保留的旧路径', async 
 test('阅读设置：四款可选、没有树的开关，选中后写进本机设置', async () => {
     const { page, errors } = await open(`${BASE}&settings=1`, '.ac-set__chip');
     await page.waitForSelector('.ac-set__chip');
-    assert.deepEqual(await page.locator('.ac-set__chip').allTextContents(), ['方格黑卡', '墨点手账', '月相星图', '绿绒牌桌']);
+    assert.deepEqual(await page.locator('.ac-set__chip[data-cover-id]').allTextContents(), ['海报墙', '烫金纹章']);
+    assert.deepEqual(await page.locator('.ac-set__chip[data-album-id]').allTextContents(), ['方格黑卡', '墨点手账', '月相星图', '绿绒牌桌']);
     assert.equal(await page.locator('.ac-set__range').count(), 0, '年度目标滑块应该收起');
     assert.equal(await page.getByText('年度之树').count(), 0);
     await page.locator('.ac-set__chip[data-album-id="astral"]').click();
     assert.equal(await page.evaluate(() => JSON.parse(localStorage.getItem('ac:v1:reading')).album), 'astral');
-    assert.equal(await page.locator('.ac-set__chip[aria-pressed="true"]').count(), 1);
+    assert.equal(await page.locator('.ac-set__chip[data-album-id][aria-pressed="true"]').count(), 1);
     await page.locator('.ac-set__chip[data-album-id="grid"]').click();
     assert.deepEqual(errors, []);
     await page.close();

@@ -25,16 +25,8 @@ import { openBorrowRoom } from './borrowroom.js';
 import { borrowErrorSummary, showBorrowError } from './borrowerror.js';
 import { openExportDialog } from './export.js';
 import { openHiddenCardsDialog } from './hiddencards.js';
-import {
-    markOnboardingSeen,
-    markTreeNoticeSeen,
-    shouldShowOnboarding,
-    shouldShowTreeNotice,
-    showOnboarding,
-    showTreeNotice,
-    waitForInspectNotice,
-} from './onboarding.js';
-import { applyBadgeLine, readReading, TREE_FEATURE } from './reading.js';
+import { markIntroSeen, pendingIntro, showOnboarding, showWhatsNew } from './onboarding.js';
+import { applyBadgeLine, exportCover, readReading, TREE_FEATURE } from './reading.js';
 import { openReadingSettings } from './readingpanel.js';
 import { yearKeyOf } from './yearpages.js';
 import { cardBeforeUpgrade, sortCards, stripCustomArt } from './model.js';
@@ -498,8 +490,7 @@ export function Page({ onClose } = {}) {
     const [exportOpen, setExportOpen] = React.useState(false);
     const [guideOpen, setGuideOpen] = React.useState(false);
     const [settingsOpen, setSettingsOpen] = React.useState(false);
-    const [noticeOpen, setNoticeOpen] = React.useState(false);
-    const [inspectNoticeOpen, setInspectNoticeOpen] = React.useState(false);
+    const [newsOpen, setNewsOpen] = React.useState(false);
     const [borrowOpen, setBorrowOpen] = React.useState(false);
     /** 插件版查到新版本时的提醒；主题版没有人发这个事件，一直是 null */
     const [updateNotice, setUpdateNotice] = React.useState(null);
@@ -512,11 +503,10 @@ export function Page({ onClose } = {}) {
     const borrowErrorRef = React.useRef(null);
     /** 最近一次借阅室报错：设置面板里「复制诊断信息」会带上它 */
     const lastBorrowErrorRef = React.useRef(null);
-    /** 挂载时是否还是第一次进入：新用户先看完整引导，不叠加「年度之树」尝鲜提示 */
-    const newUserRef = React.useRef(null);
-    if (newUserRef.current === null) newUserRef.current = shouldShowOnboarding();
     const hostRef = React.useRef(null);
     const bookRef = React.useRef(null);
+    /** 每次打开收藏册都先停在封面，翻开后快翻到上次离开的那一页 */
+    const startClosedRef = React.useRef(true);
     const viewRef = React.useRef(null);
     if (!viewRef.current) viewRef.current = createCardView({
         sortCards: cards => sortCards(cards, 'completed'),
@@ -676,6 +666,8 @@ export function Page({ onClose } = {}) {
         const perPage = currentPerPage();
 
         const destroyBook = () => {
+            // 换设置、资料晚到会重建册子：翻开着就照样翻开，还合着就照样合着
+            if (bookRef.current) startClosedRef.current = bookRef.current.isClosed;
             bookRef.current?.destroy();
             bookRef.current = null;
             introRef.current = null;
@@ -793,6 +785,8 @@ export function Page({ onClose } = {}) {
                 yearTargets: yearTarget,
                 yearIndex,
                 yearSelections: cache.readYearSelections(),
+                startClosed: startClosedRef.current,
+                coverStyle: () => readReading().cover,
                 introSound: () => readReading().introSound !== false,
                 introFastStyle: DEBUG_BUILD ? () => debugState.fastStyle : null,
                 onYearChange: (yearKey, selection) => {
@@ -913,22 +907,23 @@ export function Page({ onClose } = {}) {
         [],
     );
 
-    // 第一次进入：等册子摊开、新卡入册播完，再把引导盖上去
+    // 第一次进入：等新卡入册播完，新用户走一遍引导，升级上来的只看一次 1.3 的更新提示。
     // 徽章翻新和入册一样：引导、更新提醒都等它播完
     const introPending = state.intro.appids.length > 0 || (state.upgrade?.changes.length ?? 0) > 0;
     React.useEffect(() => {
         if (state.phase !== 'ready' || state.cards.length === 0 || introPending) return undefined;
-        if (!shouldShowOnboarding()) return undefined;
+        const due = pendingIntro();
+        if (!due) return undefined;
         const timer = window.setTimeout(() => {
-            setGuideOpen(true);
-            cache.markInspectNoticeSeen(cache.pendingInspectNotice());
-            markOnboardingSeen();
+            if (due === 'guide') setGuideOpen(true);
+            else setNewsOpen(true);
+            markIntroSeen();
         }, 1200);
         return () => window.clearTimeout(timer);
     }, [state.phase, state.cards.length, introPending]);
 
-    // 引导是纯 DOM 浮层，和预览页共用同一份 onboarding.js。
-    // 挂在宿主的父节点上：要照到工具条上的按钮，册子重建时宿主也会被清空。
+    // 引导和更新提示都是纯 DOM 浮层，和预览页共用同一份 onboarding.js。
+    // 挂在宿主的父节点上：册子重建时宿主会被清空。
     React.useEffect(() => {
         if (!guideOpen || state.phase !== 'ready') return undefined;
         const host = hostRef.current;
@@ -941,47 +936,24 @@ export function Page({ onClose } = {}) {
     }, [guideOpen, state.phase]);
 
     React.useEffect(() => {
-        if (state.phase !== 'ready' && guideOpen) setGuideOpen(false);
-    }, [state.phase, guideOpen]);
-
-    // 1.1.6 年度之树尝鲜提示：只对升级上来的老用户弹一次；新用户先看完完整引导。
-    // 已经自己打开过年度之树的用户也不用再提示。
-    React.useEffect(() => {
-        if (!TREE_FEATURE || newUserRef.current) return undefined;
-        if (state.phase !== 'ready' || state.cards.length === 0 || introPending || guideOpen || noticeOpen) {
-            return undefined;
-        }
-        if (!shouldShowTreeNotice()) return undefined;
-        if (readReading().tree) {
-            markTreeNoticeSeen();
-            return undefined;
-        }
-        const timer = window.setTimeout(() => {
-            markTreeNoticeSeen();
-            setNoticeOpen(true);
-        }, 900);
-        return () => window.clearTimeout(timer);
-    }, [state.phase, state.cards.length, introPending, guideOpen, noticeOpen]);
-
-    // 尝鲜提示是纯 DOM 浮层；「去设置开启」关掉提示后打开阅读设置
-    React.useEffect(() => {
-        if (!noticeOpen || state.phase !== 'ready') return undefined;
+        if (!newsOpen || state.phase !== 'ready') return undefined;
         const host = hostRef.current;
         if (!host) return undefined;
-        const notice = showTreeNotice(host, {
-            onOpenSettings: () => {
-                // 插件版的三项设置在插件面板里，主题版才用卡包自己的阅读设置
-                if (isPluginMode()) window.dispatchEvent(new CustomEvent('ac:open-settings'));
-                else setSettingsOpen(true);
-            },
-            onClose: () => setNoticeOpen(false),
+        const news = showWhatsNew(host.parentElement ?? host, {
+            cards: bookRef.current?.cards ?? [],
+            owner: stateRef.current.owner ?? {},
+            cover: exportCover(currentTitleStats()),
+            onTour: () => setGuideOpen(true),
+            onClose: () => setNewsOpen(false),
         });
-        return () => notice.destroy();
-    }, [noticeOpen, state.phase]);
+        return () => news.destroy();
+    }, [newsOpen, state.phase]);
 
     React.useEffect(() => {
-        if (state.phase !== 'ready' && noticeOpen) setNoticeOpen(false);
-    }, [state.phase, noticeOpen]);
+        if (state.phase === 'ready') return;
+        if (guideOpen) setGuideOpen(false);
+        if (newsOpen) setNewsOpen(false);
+    }, [state.phase, guideOpen, newsOpen]);
 
     // 阅读设置面板改一项就会重建册子（宿主会被清空），所以挂在册子宿主的父节点上
     React.useEffect(() => {
@@ -1008,15 +980,10 @@ export function Page({ onClose } = {}) {
     }, [state.phase, settingsOpen]);
 
     // 新版本弹窗让路：引导、入册动画和别的弹层都结束了才弹，工具条上的提醒一直都在。
-    // 还没看过引导的新用户也要等，否则两层浮层会叠在一起。
-    const guideDue = state.phase === 'ready' && state.cards.length > 0 && shouldShowOnboarding();
-    const dialogBusy = guideDue || guideOpen || introPending || noticeOpen || dateOpen || exportOpen || settingsOpen || borrowOpen;
-    const inspectReady = !dialogBusy && state.phase === 'ready' && state.cards.length > 0 && !state.fromCache && !state.syncing;
-    React.useEffect(() => {
-        if (!inspectReady || !hostRef.current) return undefined;
-        return waitForInspectNotice(hostRef.current, setInspectNoticeOpen);
-    }, [inspectReady]);
-    const updateWaits = dialogBusy || inspectNoticeOpen;
+    // 还没看过引导 / 更新提示的也要等，否则两层浮层会叠在一起。
+    const guideDue = state.phase === 'ready' && state.cards.length > 0 && pendingIntro() !== null;
+    const dialogBusy = guideDue || guideOpen || introPending || newsOpen || dateOpen || exportOpen || settingsOpen || borrowOpen;
+    const updateWaits = dialogBusy;
     React.useEffect(() => {
         if (updateNotice?.prompt && !updateWaits) openUpdate();
     }, [updateNotice, updateWaits, openUpdate]);
@@ -1103,6 +1070,7 @@ export function Page({ onClose } = {}) {
             yearSelections: cache.readYearSelections(),
             binding: currentBinding(),
             yearPages: currentYearPages(),
+            cover: exportCover(currentTitleStats()),
             onClose: () => {
                 setExportOpen(false);
             },
@@ -1183,11 +1151,15 @@ export function Page({ onClose } = {}) {
     }, []);
 
     // 册子风格挂在 .ac-cardpack 上：设置一改就重新渲染到这里，换款不用重建册子
-    const { album, badgeLine } = readReading();
+    const { album, badgeLine, cover } = readReading();
     // 徽章立体内线：挂在根节点上（导出、引导这些弹层里的徽章也要跟着换）
     React.useEffect(() => {
         applyBadgeLine(hostRef.current?.ownerDocument ?? document, badgeLine);
     }, [badgeLine]);
+    // 封面样式：正合着就当场换掉
+    React.useEffect(() => {
+        bookRef.current?.refreshCover();
+    }, [cover]);
 
     return React.createElement(
         'div',

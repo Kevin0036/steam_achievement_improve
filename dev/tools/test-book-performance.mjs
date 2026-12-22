@@ -74,7 +74,7 @@ test('hidden leaf sparkles pause and tilt promotion follows card interaction', a
     const result = await run(async () => {
         const hidden = document.querySelector('.ac-leaf:not([data-visible])');
         const visible = document.querySelector('.ac-leaf[data-visible]');
-        const make = leaf => { const node = document.createElement('div'); node.className = 'ac-card'; node.innerHTML = '<div class="ac-card__tilt"><i class="ac-cf__spark"></i></div>'; leaf.append(node); return node; };
+        const make = leaf => { const node = document.createElement('div'); node.className = 'ac-card'; node.innerHTML = '<div class="ac-card__tilt"><i class="ac-cf__spark"></i></div>'; leaf.querySelector(':scope > .ac-leaf__face--front').append(node); return node; };
         const a = make(hidden), b = make(visible);
         const promotion = () => getComputedStyle(b.firstChild).willChange;
         const idle = promotion();

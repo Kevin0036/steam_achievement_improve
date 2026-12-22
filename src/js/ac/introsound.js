@@ -4,24 +4,30 @@
  * 每种演出一段音效（档位划分见 introfx.js）：
  *   lightning —— 一声细小的电流掠过，接清脆的落卡声，尾巴是逐渐稀疏的噼啪
  *   fire     —— 火苗呼地窜起，落卡声偏闷，接一段轻轻的噼啪燃烧声
- *   standard —— 纸面滑过，接「嗒」的一声插入和一点清亮的余音
- *   heavy    —— 慢慢涌起的气息，接一声闷而稳的落定，再泛起三个温暖的音
+ *   standard —— 浮现的气流、翻面的一声「唰」，正面亮出来时两点铃音；再是滑进膜里的沙沙声，
+ *               「嗒」的一声到底，带一点清亮的余音
+ *   heavy    —— 从卡套里抽出来的纸声，慢慢翻面，正面亮出来时垫一组很轻的和音，端详时有一点闪光；
+ *               再是滑进膜里的沙沙声，一声闷而稳的落定，泛起三个温暖的音
+ *
+ * standard 和 heavy 从演出的第一帧就开始响，时间点直接取 introfx.js 的时间轴；
+ * 落槽之前的声音都比落槽轻，不抢那一下。
  *
  * 徽章翻新（upgradefx.js）另有一段：拿起时一缕气流，每颗光球汇入一声铃音、音高一路往上走，
  * 最后一颗进去时一个明亮的和弦带一把细碎的闪光，放回卡槽时一声闷而稳的落定。
  * 它的时间点跟着光球的颗数变，所以按需渲染，不和上面四段一起预先生成。
  *
  * 音效的目标是清脆但不吓人，所以：
- *   · 落点之前都有一小段预告（lead），声音不是凭空冒出来的；
+ *   · 落点之前都有预告（lead），声音不是凭空冒出来的；
  *   · 瞬态都带 1～2ms 的起音，避开「啪」的硬边；
  *   · 峰值压到 -12 dB 左右，比借阅室的拆信音效还轻一点；
  *   · 播不了就不播：上下文解锁不了时直接跳过，绝不留到之后才突然响。
  */
 
+import { HEAVY, HEAVY_FLY_AT, HEAVY_LAND_AT, STANDARD, STANDARD_FLY_AT, STANDARD_LAND_AT } from './introfx.js';
 import { addBell, addBurst, addRustle, addThump, finish, seededRandom } from './roomsfx.js';
 
 /** 每段音效里，落槽那一下距离开头多少毫秒 */
-export const INTRO_LEAD = Object.freeze({ lightning: 120, fire: 600, standard: 300, heavy: 620 });
+export const INTRO_LEAD = Object.freeze({ lightning: 120, fire: 600, standard: STANDARD_LAND_AT, heavy: HEAVY_LAND_AT });
 
 const OUTPUT_LEVEL = 0.68;
 const UNLOCK_WAIT_MS = 80;
@@ -71,11 +77,36 @@ function renderFire(rate) {
     return finish(out, rate, 0.34);
 }
 
+/** 卡沿着膜滑进去：越推越紧，音高慢慢往上，到底前收住 */
+function addSlide(out, rate, random, { from, to, gain }) {
+    addRustle(out, rate, random, { at: from, dur: to - from + 0.02, attack: (to - from) * 0.45, release: 0.05, from: 1900, to: 3600, q: 0.8, gain, flutter: 0.55 });
+}
+
+/** 正面亮出来以后，流光扫过卡面的几点细闪 */
+function addGlints(out, rate, random, { at, dur, count, gain }) {
+    for (let i = 0; i < count; i += 1) {
+        const k = (i + random() * 0.7) / count;
+        addBell(out, rate, { at: at + k * dur, freq: 2800 + random() * 2400, gain: gain * (0.6 + random() * 0.4) * (1 - k * 0.5), decay: 0.05, rise: 0.003 });
+    }
+}
+
 function renderStandard(rate) {
     const random = seededRandom(83);
-    const out = new Float32Array(Math.round(rate * 0.86));
-    const land = INTRO_LEAD.standard / 1000;
-    addRustle(out, rate, random, { at: 0, dur: 0.32, attack: 0.18, release: 0.07, from: 1400, to: 3200, q: 0.7, gain: 0.5, flutter: 0.3 });
+    const sec = (ms) => ms / 1000;
+    const land = sec(STANDARD_LAND_AT);
+    const out = new Float32Array(Math.round(rate * (land + 0.56)));
+    const { appear, flipAt, flip, fly, insert } = STANDARD;
+    const reveal = sec(flipAt + flip * 0.5);
+    // 从书中央浮起来
+    addRustle(out, rate, random, { at: 0, dur: sec(appear) + 0.08, attack: 0.3, release: 0.24, from: 480, to: 1300, q: 0.6, gain: 0.22, flutter: 0.25 });
+    // 翻面：最快的那一刻正好是正面露出来
+    addRustle(out, rate, random, { at: reveal - 0.3, dur: 0.56, attack: 0.28, release: 0.24, from: 900, to: 3000, q: 0.7, gain: 0.24, flutter: 0.3 });
+    addBell(out, rate, { at: reveal + 0.02, freq: 1318.51, gain: 0.1, decay: 0.26, rise: 0.008 });
+    addBell(out, rate, { at: reveal + 0.1, freq: 1760, gain: 0.08, decay: 0.3, rise: 0.008 });
+    addGlints(out, rate, random, { at: sec(flipAt + flip * 0.7) + 0.1, dur: 0.5, count: 6, gain: 0.035 });
+    // 落向纸面，再滑进膜里
+    addRustle(out, rate, random, { at: sec(STANDARD_FLY_AT), dur: sec(fly * insert) + 0.06, attack: 0.26, release: 0.16, from: 1300, to: 700, q: 0.6, gain: 0.26, flutter: 0.2 });
+    addSlide(out, rate, random, { from: sec(STANDARD_FLY_AT + fly * insert), to: land, gain: 0.32 });
     addBurst(out, rate, random, { at: land, freq: 3200, q: 1.2, gain: 1, decay: 0.008, rise: 0.0015 });
     addThump(out, rate, { at: land, from: 240, to: 150, gain: 0.3, decay: 0.03 });
     addBell(out, rate, { at: land + 0.008, freq: 1760, gain: 0.24, decay: 0.12 });
@@ -85,9 +116,26 @@ function renderStandard(rate) {
 
 function renderHeavy(rate) {
     const random = seededRandom(97);
-    const out = new Float32Array(Math.round(rate * 2.5));
-    const land = INTRO_LEAD.heavy / 1000;
-    addRustle(out, rate, random, { at: 0, dur: 0.64, attack: 0.44, release: 0.05, from: 500, to: 900, q: 0.6, gain: 0.5, flutter: 0.2 });
+    const sec = (ms) => ms / 1000;
+    const land = sec(HEAVY_LAND_AT);
+    const out = new Float32Array(Math.round(rate * (land + 1.9)));
+    const { appear, flip, admire, slide } = HEAVY;
+    const reveal = sec(appear + flip * 0.5);
+    const shown = sec(appear + flip);
+    // 灯暗下来，一股低低的气息；卡从玻璃纸套里抽出来
+    addRustle(out, rate, random, { at: 0, dur: sec(appear) + 0.2, attack: 0.7, release: 0.4, from: 260, to: 520, q: 0.55, gain: 0.46, flutter: 0.15 });
+    addRustle(out, rate, random, { at: sec(appear * 0.3), dur: sec(appear * 0.7), attack: 0.24, release: 0.3, from: 1500, to: 2600, q: 0.8, gain: 0.26, flutter: 0.65 });
+    // 慢慢翻面
+    addRustle(out, rate, random, { at: reveal - 0.48, dur: 0.95, attack: 0.46, release: 0.42, from: 600, to: 1700, q: 0.6, gain: 0.4, flutter: 0.2 });
+    // 正面亮出来：很轻的一组和音垫着，陪着端详那一会儿
+    addBell(out, rate, { at: reveal + 0.05, freq: 261.63, gain: 0.17, decay: 0.95, rise: 0.09 });
+    addBell(out, rate, { at: reveal + 0.2, freq: 392, gain: 0.13, decay: 0.95, rise: 0.08 });
+    addBell(out, rate, { at: reveal + 0.38, freq: 659.25, gain: 0.09, decay: 0.9, rise: 0.06 });
+    addGlints(out, rate, random, { at: sec(appear + flip * 0.72) + 0.15, dur: 0.6, count: 6, gain: 0.03 });
+    addGlints(out, rate, random, { at: shown + sec(admire * 0.42) + 0.15, dur: 0.65, count: 7, gain: 0.034 });
+    // 缓缓放下，滑进膜里
+    addRustle(out, rate, random, { at: sec(HEAVY_FLY_AT) + 0.1, dur: land - sec(HEAVY_FLY_AT) - 0.1, attack: 0.8, release: 0.1, from: 380, to: 800, q: 0.6, gain: 0.4, flutter: 0.2 });
+    addSlide(out, rate, random, { from: land - sec(slide), to: land, gain: 0.3 });
     addThump(out, rate, { at: land, from: 120, to: 58, gain: 1, decay: 0.13 });
     addBurst(out, rate, random, { at: land, freq: 420, q: 0.8, gain: 0.5, decay: 0.03, rise: 0.003 });
     addBell(out, rate, { at: land + 0.08, freq: 523.25, gain: 0.3, decay: 0.7, rise: 0.012 });
@@ -136,16 +184,18 @@ export function renderUpgradeSfx(rate, timeline) {
     return finish(out, rate, 0.36);
 }
 
+const RENDER = { lightning: renderLightning, fire: renderFire, standard: renderStandard, heavy: renderHeavy };
+
 /** 按采样率渲染全部音效，返回 { lightning, fire, standard, heavy }，每段是单声道 Float32Array */
 export function renderIntroSfx(rate) {
-    return { lightning: renderLightning(rate), fire: renderFire(rate), standard: renderStandard(rate), heavy: renderHeavy(rate) };
+    return Object.fromEntries(Object.entries(RENDER).map(([act, render]) => [act, render(rate)]));
 }
 
 /** 一本册子一个实例：第一次入册时才创建音频上下文，平时不占资源 */
 export function createIntroSound(win) {
     let ctx = null;
     let bus = null;
-    let buffers = null;
+    const buffers = {};
     let closed = false;
 
     function ensure() {
@@ -165,13 +215,11 @@ export function createIntroSound(win) {
     }
 
     function bufferFor(act) {
-        if (!buffers) {
-            buffers = {};
-            for (const [key, samples] of Object.entries(renderIntroSfx(ctx.sampleRate))) {
-                const buffer = ctx.createBuffer(1, samples.length, ctx.sampleRate);
-                buffer.copyToChannel(samples, 0);
-                buffers[key] = buffer;
-            }
+        if (!buffers[act] && RENDER[act]) {
+            const samples = RENDER[act](ctx.sampleRate);
+            const buffer = ctx.createBuffer(1, samples.length, ctx.sampleRate);
+            buffer.copyToChannel(samples, 0);
+            buffers[act] = buffer;
         }
         return buffers[act] ?? null;
     }
@@ -214,6 +262,9 @@ export function createIntroSound(win) {
          */
         async play(act, landInMs) {
             if (closed || !ensure()) return false;
+            // 渲染要几十毫秒，趁卡片还没动、在第一个 await 之前做完
+            const buffer = bufferFor(act);
+            if (!buffer) return false;
             const askedAt = win.performance.now();
             if (ctx.state !== 'running') {
                 await Promise.race([
@@ -222,8 +273,6 @@ export function createIntroSound(win) {
                 ]);
             }
             if (closed || ctx.state !== 'running') return false;
-            const buffer = bufferFor(act);
-            if (!buffer) return false;
             const node = ctx.createBufferSource();
             node.buffer = buffer;
             node.connect(bus);

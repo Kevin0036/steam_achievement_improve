@@ -40,6 +40,9 @@ node tools/build-plugin.mjs --install         # 构建并安装到本机 Steam
 node tools/build-plugin.mjs --zip             # 生成插件版和发布资产
 node tools/build-lazy.mjs                     # 生成懒人包
 node tools/make-album-frames.mjs              # 重新生成卡片边框 src/css/ac/albumframes.css
+node tools/make-pocket-film.mjs               # 重新生成透明卡袋 src/css/ac/pocketfilm.css
+node tools/make-cover-art.mjs                 # 重新生成封面烫金纹样 src/css/ac/coverart.css
+node tools/make-posters.mjs readme            # 重新排版 README 的展示图（先跑 shoot-poster-assets.mjs 抓素材）
 node tools/build-viewer.mjs --root --out <kevin0036.github.io 目录>   # 构建网页版
 node tools/sync-repo.mjs <仓库克隆目录>        # 把本机源码同步到仓库克隆
 ```

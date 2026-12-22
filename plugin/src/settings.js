@@ -11,6 +11,7 @@ export const OPTIONS = {
     binding: '卡册装订方式',
     stats: '扉页统计',
     album: '册子风格',
+    cover: '封面样式',
     yearPages: '年份特殊页',
     yearIndex: '书口年份索引',
     yearTree: '年度之树',
@@ -25,12 +26,14 @@ export const OPTIONS = {
 const BINDING_DEFAULT = '顺序入册';
 /** 这里不能 import reading.js：mode.js 要在任何 ac 模块加载前接好 provider。款式表以 reading.js 为准 */
 const ALBUM_IDS = ['grid', 'dots', 'astral', 'velvet'];
+const COVER_IDS = ['wall', 'foil'];
 
 export const DEFAULTS = {
     [OPTIONS.perPage]: '1',
     [OPTIONS.binding]: BINDING_DEFAULT,
     [OPTIONS.stats]: '开启',
     [OPTIONS.album]: 'grid',
+    [OPTIONS.cover]: 'wall',
     [OPTIONS.yearPages]: '开启',
     [OPTIONS.yearIndex]: '开启',
     [OPTIONS.yearTree]: '关闭',
@@ -79,6 +82,7 @@ export function readOptions() {
     if (![ '最新优先', '顺序入册' ].includes(merged[OPTIONS.binding])) merged[OPTIONS.binding] = BINDING_DEFAULT;
     if (![ '开启', '关闭' ].includes(merged[OPTIONS.stats])) merged[OPTIONS.stats] = '开启';
     if (!ALBUM_IDS.includes(merged[OPTIONS.album])) merged[OPTIONS.album] = 'grid';
+    if (!COVER_IDS.includes(merged[OPTIONS.cover])) merged[OPTIONS.cover] = 'wall';
     if (![ '开启', '关闭' ].includes(merged[OPTIONS.yearPages])) merged[OPTIONS.yearPages] = '开启';
     if (![ '开启', '关闭' ].includes(merged[OPTIONS.yearIndex])) merged[OPTIONS.yearIndex] = '开启';
     if (![ '开启', '关闭' ].includes(merged[OPTIONS.yearTree])) merged[OPTIONS.yearTree] = '关闭';

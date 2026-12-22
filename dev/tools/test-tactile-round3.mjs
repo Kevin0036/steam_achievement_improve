@@ -12,7 +12,7 @@
  *     · .ac-book[data-inspecting] > .ac-inspect[data-phase=opening|ready|closing]
  *     · .ac-inspect__veil + .ac-inspect__stage > .ac-inspect__card > .ac-inspect__rotor
  *     · .ac-inspect__rotor > .ac-inspect__face--front / --back（基类 .ac-inspect__face，内含 .ac-card > .ac-card__tilt > .ac-cf / .ac-cb）
- *     · .ac-inspect__rotor > i.ac-inspect__edge--left / --right（基类 .ac-inspect__edge）
+ *     · .ac-inspect__rotor > .ac-rim > i（一圈鎏金卡边，cardrim.js）
  *     · .ac-inspect__controls（与 stage 同级）> button.ac-inspect__flip + button.ac-inspect__close
  *     · 原卡槽标记 .ac-slot[data-inspecting]（侧开空窗）
  *   检视交互与清理：
@@ -350,8 +350,7 @@ test('DOM 接口约定与侧开空窗：阶段流转、层级结构、真实卡�
         const rotor = cardWrap?.querySelector(':scope > .ac-inspect__rotor');
         const front = rotor?.querySelector(':scope > .ac-inspect__face.ac-inspect__face--front');
         const back = rotor?.querySelector(':scope > .ac-inspect__face.ac-inspect__face--back');
-        const edgeL = rotor?.querySelector(':scope > i.ac-inspect__edge.ac-inspect__edge--left');
-        const edgeR = rotor?.querySelector(':scope > i.ac-inspect__edge.ac-inspect__edge--right');
+        const rim = [...(rotor?.querySelectorAll(':scope > .ac-rim > i') ?? [])];
 
         const vacatedSlots = [...document.querySelectorAll('.ac-slot[data-inspecting]')];
         const vacated = vacatedSlots[0];
@@ -394,8 +393,7 @@ test('DOM 接口约定与侧开空窗：阶段流转、层级结构、真实卡�
             backBackface: back ? getComputedStyle(back).backfaceVisibility : null,
             frontAppid: front?.querySelector(':scope > .ac-card')?.dataset.appid ?? null,
             backAppid: back?.querySelector(':scope > .ac-card')?.dataset.appid ?? null,
-            edgeL: edgeInfo(edgeL),
-            edgeR: edgeInfo(edgeR),
+            rim: rim.map(edgeInfo),
             vacatedCount: vacatedSlots.length,
             vacatedCardIndex: vacatedCard?.dataset.index ?? null,
             vacatedCardAppid: vacatedCard?.dataset.appid ?? null,
@@ -433,13 +431,11 @@ test('DOM 接口约定与侧开空窗：阶段流转、层级结构、真实卡�
         `检视卡高度 ${structure.inspectCardRect?.height}px 应明显大于四卡原卡 ${sourceBox.height}px`,
     );
 
-    // B6 实体左右卡边：存在、有实体宽高与底色及 3D 变换
-    for (const [side, info] of [['left', structure.edgeL], ['right', structure.edgeR]]) {
-        assert.ok(info, `缺少 ${side} 实体边`);
-        assert.equal(info.tag, 'I');
-        assert.ok(info.w > 0 && info.h > 0, `${side} 边尺寸异常: ${JSON.stringify(info)}`);
-        assert.notEqual(info.transform, 'none', `${side} 边应有 3D 变换`);
-        assert.notEqual(info.bg, 'rgba(0, 0, 0, 0)', `${side} 边应有实体芯色`);
+    // 鎏金卡边：四条直边加四个圆角，每一片都有实体宽高和 3D 变换
+    assert.ok(structure.rim.length >= 8, `卡边只有 ${structure.rim.length} 片`);
+    for (const info of structure.rim) {
+        assert.ok(info.w > 0 && info.h > 0, `卡边尺寸异常: ${JSON.stringify(info)}`);
+        assert.notEqual(info.transform, 'none', '卡边应有 3D 变换');
     }
 
     // 关闭时应经历 closing 阶段，且关闭后空窗恢复可见
@@ -474,7 +470,7 @@ test('360° 拖转、B6 侧边投影厚度与 F 键翻面', async t => {
     await page.waitForTimeout(80);
     const halfDeg = (await readRotorY(page)).deg;
     const edgeWidths = await page.evaluate(() =>
-        [...document.querySelectorAll('.ac-inspect__edge')].map(el => el.getBoundingClientRect().width),
+        [...document.querySelectorAll('.ac-inspect .ac-rim > i')].map(el => el.getBoundingClientRect().width),
     );
     assert.ok(Math.abs(Math.abs(halfDeg - y0) - 90) <= 30, `半倍卡宽拖动应约 90°，实际 ${halfDeg - y0}`);
     assert.ok(Math.max(...edgeWidths) > 0.3, `侧转约 90° 时 B6 实体边应在屏幕露出厚度: ${JSON.stringify(edgeWidths)}`);
@@ -698,9 +694,13 @@ test('B5 端详微倾在 30/60/120Hz 等时同角，切回标签限步，收敛�
     const page = await cardpack(t, 'at=12&perPage=4');
     await activeCard(page).press('Enter');
     await waitInspectReady(page);
+    // 端详时停在微微抬头、侧身的姿态：等它转到位、不再请求帧，再接管时钟
+    const REST = 8;
+    await page.waitForFunction(rest => Number(/rotateX\(([-+.\de]+)deg/.exec(document.querySelector('.ac-inspect__rotor').style.transform)?.[1]) === rest, REST);
+    await page.waitForTimeout(400);
     const samples = await page.evaluate(() => {
         const card = document.querySelector('.ac-inspect__card');
-        const rotor = card.firstElementChild;
+        const rotor = card.querySelector('.ac-inspect__rotor');
         const r = card.getBoundingClientRect();
         const nativeFrame = window.requestAnimationFrame;
         const originalNow = performance.now;
@@ -712,13 +712,13 @@ test('B5 端详微倾在 30/60/120Hz 等时同角，切回标签限步，收敛�
             next = null;
             tick?.(time);
         };
-        const read = () => Number(/rotateX\(([-.\d]+)deg/.exec(rotor.style.transform)[1]);
+        const read = () => Number(/rotateX\(([-+.\de]+)deg/.exec(rotor.style.transform)[1]);
         try {
             // 同步推进真实组件的 rAF 回调，不等待显示器，不替换弹簧函数。
             window.requestAnimationFrame = fn => { next = fn; return 1; };
             performance.now = () => time;
             return [30, 60, 120, 1].map(hz => {
-                card.dispatchEvent(new PointerEvent('pointermove', { clientX: r.x + r.width / 2, clientY: r.y + r.height / 4 }));
+                card.dispatchEvent(new PointerEvent('pointermove', { clientX: r.x + r.width / 2, clientY: r.y + r.height * 0.75 }));
                 for (let k = 0; k < hz * 0.2; k++) step(1000 / hz);
                 const angle = read();
                 card.dispatchEvent(new PointerEvent('pointerleave'));
@@ -732,12 +732,12 @@ test('B5 端详微倾在 30/60/120Hz 等时同角，切回标签限步，收敛�
     });
     console.log('30 / 60 / 120 Hz 与长帧', samples);
     for (const sample of samples) {
-        assert.equal(sample.resting, 0);
+        assert.equal(sample.resting, REST);
         assert.ok(sample.idle);
     }
-    assert.ok(samples[0].angle > 2 && samples[0].angle < 3);
+    assert.ok(samples[0].angle > -7.5 && samples[0].angle < 3);
     assert.ok(samples.slice(1, 3).every(s => Math.abs(s.angle - samples[0].angle) < 0.01));
-    assert.ok(samples[3].angle > 0 && samples[3].angle < 0.6);
+    assert.ok(samples[3].angle > REST - 1.5 && samples[3].angle < REST);
     await closeViaEsc(page);
 });
 

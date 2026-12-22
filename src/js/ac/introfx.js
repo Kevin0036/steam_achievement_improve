@@ -7,7 +7,7 @@
  *               舍不得似地缓缓放下，稳稳落定。
  *
  * 设计前提：演出只发生在这张卡附近，不能干扰其他区域。不闪屏、不罩彩色遮罩；
- * 书页暗下去做聚焦、落槽时整本书轻轻一震，这些柔和的反馈可以保留。
+ * 书页暗下去做聚焦、落槽时整本书轻轻一震（标准和厚重是侧着插的，震动也是横的），这些柔和的反馈可以保留。
  *
  * 这里只放 fast 和 heavy 的时间轴。替身卡、遮罩这些舞台由 book.js 的 fly() 搭好，
  * 通过 env 传进来，所以几档落槽的位置和收尾完全一致。
@@ -57,13 +57,29 @@ export function introTierOf(card) {
 export const LIGHTNING = Object.freeze({ strike: 70, land: 300, end: 1750 });
 export const FIRE = Object.freeze({ race: 340, start: 380, land: 640, burn: 2300, end: 2950 });
 
+/** 标准档：浮现 → 翻面 → 停顿 → 落槽（ms）。末段落向纸面、对准袋口 → 从侧面推进膜下 → 落底回弹（占 fly 的比例） */
+export const STANDARD = Object.freeze({ appear: 520, flipAt: 560, flip: 900, hold: 380, fly: 980, insert: 0.46, seat: 0.88 });
+export const STANDARD_FLY_AT = STANDARD.flipAt + STANDARD.flip + STANDARD.hold;
+export const STANDARD_LAND_AT = STANDARD_FLY_AT + STANDARD.fly * STANDARD.seat;
+
 // fall 里最后 slide 毫秒是过袋口进膜（≥420ms），前面是从端详位落向纸面、对准袋口
-const HEAVY = Object.freeze({ appear: 950, flip: 1250, admire: 1150, fall: 1500, slide: 560, settle: 420 });
-const HEAVY_FLY_AT = HEAVY.appear + HEAVY.flip + HEAVY.admire;
+export const HEAVY = Object.freeze({ appear: 950, flip: 1250, admire: 1150, fall: 1500, slide: 560, settle: 420 });
+export const HEAVY_FLY_AT = HEAVY.appear + HEAVY.flip + HEAVY.admire;
 export const HEAVY_LAND_AT = HEAVY_FLY_AT + HEAVY.fall;
 export const HEAVY_END = HEAVY_LAND_AT + HEAVY.settle;
 
 const clamp01 = (value) => Math.min(1, Math.max(0, value));
+
+/** 卡从侧面插到底，把书顺着推进的方向顶一下：横着让开，回来时稍微过头再停住。dir：1 往右插、-1 往左插 */
+export function seatNudge(play, book, { dir, u, landAt, amount, duration }) {
+    const push = (k) => ({ transform: `translateX(${dir * amount * k * u}px)` });
+    play(book, [push(0), { ...push(1), offset: 0.24 }, { ...push(-0.3), offset: 0.58 }, push(0)], {
+        delay: landAt - 30,
+        duration,
+        easing: 'cubic-bezier(.3,0,.3,1)',
+        fill: 'none',
+    });
+}
 
 /** 铺在书上的一块画布，坐标系就是书内坐标；四周留白给飞出书外的火星和电弧（徽章翻新的光球也画在这上面） */
 export function createFxCanvas({ doc, book, size, addExtra }) {
@@ -817,24 +833,18 @@ export function playHeavyIntro(env) {
     play(sheen.firstChild, glint, { duration: 1050, delay: flipAt + flip * 0.72, easing: 'cubic-bezier(.3,.1,.3,1)' });
     play(sheen.firstChild, glint, { duration: 1100, delay: shownAt + admire * 0.42, easing: 'cubic-bezier(.3,.1,.3,1)', fill: 'none' });
 
-    // 落定：书被压得轻轻一沉再回来，书页上扬起一点微尘
-    const press = (y, scale) => `translateY(${y * u}px) scale(${scale})`;
-    play(book, [{ transform: press(0, 1) }, { transform: press(0.42, 0.9975), offset: 0.3 }, { transform: press(0, 1) }], {
-        delay: landAt - 30,
-        duration: 520,
-        easing: 'cubic-bezier(.3,0,.3,1)',
-        fill: 'none',
-    });
+    // 落定：书被卡推得横着一让再回来，卡沿那一侧扬起一点微尘
+    seatNudge(play, book, { dir: ins.dir, u, landAt, amount: 0.5, duration: 520 });
     const dust = createMotes(doc, play, u, {
         count: 14,
         delay: landAt - 40,
-        spreadX: slot.width * 0.6,
+        spreadX: slot.width * 0.09,
         startY: 0,
         rise: 9 * u,
         duration: 900,
     });
-    dust.style.left = `${target.x}px`;
-    dust.style.top = `${target.y + slot.height * 0.5}px`;
+    dust.style.left = `${target.x + ins.dir * slot.width * 0.5}px`;
+    dust.style.top = `${target.y + slot.height * 0.3}px`;
     book.append(dust);
     addExtra(dust);
 

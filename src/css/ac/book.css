@@ -596,8 +596,17 @@
     transform: rotateY(-180deg);
 }
 
-.ac-leaf.is-turning {
+/* 点击翻页由 book.js 用关键帧驱动（带拽角），这里的过渡只给旧版对照 */
+:root[data-ac-turn="off"] .ac-leaf.is-turning {
     transition: transform var(--ac-turn) var(--ac-ease-page);
+}
+
+/* 翻到半空时纸面鼓起来的一道受光：只有渐变，不多加图层 */
+:root:not([data-ac-turn="off"]) .ac-page--right:not([data-shade="reveal"], [data-shade="cover"]) > .ac-page__shade {
+    background: linear-gradient(90deg, rgb(0 0 0 / 0.8), rgb(0 0 0 / 0.5) 22%, rgb(0 0 0 / 0.16) 50%, rgb(255 255 255 / 0.13) 66%, rgb(0 0 0 / 0.12) 80%, rgb(0 0 0 / 0.46));
+}
+:root:not([data-ac-turn="off"]) .ac-page--left:not([data-shade="reveal"], [data-shade="cover"]) > .ac-page__shade {
+    background: linear-gradient(270deg, rgb(0 0 0 / 0.8), rgb(0 0 0 / 0.5) 22%, rgb(0 0 0 / 0.16) 50%, rgb(255 255 255 / 0.13) 66%, rgb(0 0 0 / 0.12) 80%, rgb(0 0 0 / 0.46));
 }
 
 .ac-leaf__face {
@@ -1123,6 +1132,19 @@
     border-radius: 5.6% / 4%;
 }
 
+/* 火、电收尾时盖到替身上的膜：整页膜的复制品，只露这一格 */
+.ac-intro-film {
+    position: absolute;
+    z-index: 7;
+    overflow: hidden;
+    border-radius: var(--win-ri);
+    pointer-events: none;
+}
+
+.ac-intro-film > div {
+    position: absolute;
+}
+
 /* 落底瞬间斜切窗口内缘接触影收紧 */
 .ac-intro-contact {
     position: absolute;
@@ -1182,6 +1204,34 @@
     position: absolute;
     z-index: 7;
     pointer-events: none;
+}
+
+/* 从火里出来的卡：贴着锋线的一段白热，往下冷成暗红 */
+.ac-intro-overlay {
+    position: absolute;
+    inset: 0;
+    z-index: 3;
+    overflow: hidden;
+    pointer-events: none;
+}
+
+.ac-intro-heat {
+    position: absolute;
+    inset: 0;
+    z-index: 3;
+    opacity: 0;
+    pointer-events: none;
+    background: linear-gradient(180deg, rgb(255 250 226 / 0.98) 0, rgb(255 214 120 / 0.94) 14%, rgb(255 132 34 / 0.8) 36%, rgb(190 40 10 / 0.46) 66%, transparent);
+}
+
+/* 电光里的卡形 */
+.ac-intro-plate {
+    position: absolute;
+    inset: 0;
+    z-index: 3;
+    opacity: 0;
+    pointer-events: none;
+    background: linear-gradient(112deg, #fff6d6, #eaffd9 30%, #d8fff0 58%, #dcf3ff 78%, #e3eaff);
 }
 
 /* 火焰烧过的卡片：边缘一圈橙红慢慢退去 */
@@ -1363,6 +1413,12 @@
     pointer-events: none;
 }
 
+/* 袋口是一条直边。卡自己有圆角，卡盒再按圆角裁一遍，袋口上下两端就会各缺一块 */
+:root:not([data-ac-film="off"]) .ac-slot:is([data-inspecting], [data-inserting]) > .ac-card {
+    border-radius: 0;
+    clip-path: none;
+}
+
 .ac-slot[data-inspecting] > .ac-card .ac-card__shadow {
     opacity: 0;
     visibility: hidden;
@@ -1480,29 +1536,111 @@
     animation-play-state: paused;
 }
 
-/* B6 卡边厚度：深灰蓝实心卡芯，约卡宽 0.35%，略内收并微搭接以减少边缘断裂 */
-.ac-inspect__edge {
+/* ── 卡片厚度（cardrim.js）：一圈 3D 侧边，检视和入册共用 ─────────────────── */
+
+.ac-rim {
     position: absolute;
-    top: 3.5%;
-    bottom: 3.5%;
-    width: calc(var(--card-edge) + 0.03cqw);
-    box-sizing: border-box;
+    top: 50%;
+    left: 50%;
+    width: 0;
+    height: 0;
+    transform-style: preserve-3d;
     pointer-events: none;
+}
+
+.ac-rim > i {
+    position: absolute;
+    top: 0;
+    left: 0;
+    display: block;
+}
+
+.ac-rim > i {
+    --dark: 0.4;
+    --glow: 0;
     -webkit-backface-visibility: hidden;
     backface-visibility: hidden;
-    box-shadow: inset 0 0 0 0.04cqw rgba(190, 210, 240, 0.14);
 }
 
-.ac-inspect__edge--left {
-    left: 0;
-    background: #2b3342 linear-gradient(180deg, #3f4a5c 0%, #2b3342 52%, #1d232e 100%);
-    transform: translateX(calc(-50% + 0.04cqw)) rotateY(-90deg);
+/* 鎏金：横向细拉丝，受光面几乎发白 */
+.ac-rim > i {
+    background:
+        linear-gradient(rgb(255 250 226 / calc(var(--glow) * 0.95)), rgb(255 250 226 / calc(var(--glow) * 0.95))),
+        linear-gradient(rgb(44 22 2 / calc(var(--dark) * 1.05)), rgb(44 22 2 / calc(var(--dark) * 1.05))),
+        linear-gradient(180deg, #fff2bd 0 8%, #e9b949 22%, #ffe089 50%, #c98e22 80%, #fff0b4 94% 100%);
 }
 
-.ac-inspect__edge--right {
-    right: 0;
-    background: #1f2531 linear-gradient(180deg, #2d3544 0%, #1f2531 52%, #151922 100%);
-    transform: translateX(calc(50% - 0.04cqw)) rotateY(90deg);
+/* 有了真厚度以后，正反面自己的投影会跟着卡片竖起来，改成落在书页上的一片影子 */
+.ac-inspect .ac-inspect__face {
+    box-shadow: none;
+}
+
+.ac-inspect__cast {
+    position: absolute;
+    inset: 2%;
+    border-radius: 6cqw;
+    background: rgb(0 0 0 / 0.5);
+    box-shadow: 0 0 6cqw 3cqw rgb(0 0 0 / 0.5);
+    opacity: 0;
+    transition: opacity 240ms ease;
+    will-change: transform, opacity;
+}
+
+.ac-inspect[data-phase="ready"] .ac-inspect__cast {
+    opacity: 1;
+}
+
+.ac-inspect :is(.ac-cf__artframe, .ac-cf__rays, .ac-cf__badge, .ac-cf__body) {
+    will-change: translate;
+}
+
+/* 下面几样只在端详时出现，进出袋口之前先退干净：袋口两边是同一张卡的两半，
+   外面这半张要是大一圈、亮一层，接缝就对不上。退场时间不能超过 inspect.js 的 SETTLE。 */
+
+/* 背景往后退：放大一点，挪动时露不出边 */
+.ac-inspect .ac-cf__artframe {
+    transition: scale 240ms ease;
+}
+
+.ac-inspect[data-phase="ready"] .ac-cf__artframe {
+    scale: 1.09;
+}
+
+.ac-inspect .ac-cf__badge {
+    filter: drop-shadow(0 2.2cqw 1.8cqw rgb(0 0 0 / 0));
+    transition: filter 240ms ease;
+}
+
+.ac-inspect[data-phase="ready"] .ac-cf__badge {
+    filter: drop-shadow(0 2.2cqw 1.8cqw rgb(0 0 0 / 0.5));
+}
+
+/* 镭射膜：一大张斜彩带在卡面里滑动，只在插画和边框上明显，压过文字的部分淡掉 */
+.ac-inspect__holo {
+    position: absolute;
+    inset: 0;
+    z-index: 4;
+    overflow: hidden;
+    border-radius: inherit;
+    pointer-events: none;
+    mix-blend-mode: color-dodge;
+    opacity: 0;
+    transition: opacity 240ms ease;
+    -webkit-mask-image: linear-gradient(180deg, #000 0 46%, rgb(0 0 0 / 0.25) 66%, rgb(0 0 0 / 0.12));
+    mask-image: linear-gradient(180deg, #000 0 46%, rgb(0 0 0 / 0.25) 66%, rgb(0 0 0 / 0.12));
+}
+
+.ac-inspect[data-phase="ready"] .ac-inspect__holo {
+    opacity: 0.34;
+}
+
+.ac-inspect__holo > i {
+    position: absolute;
+    inset: -60%;
+    will-change: transform;
+    background:
+        repeating-linear-gradient(118deg, rgb(255 255 255 / 0.05) 0 0.35cqw, transparent 0.35cqw 1.1cqw),
+        repeating-linear-gradient(118deg, transparent 0 17%, #ff8fb055 19%, #ffd86a88 21.5%, #8dffb088 24%, #6fd6ff88 26.5%, #b592ff55 29%, transparent 31% 40%);
 }
 
 /* 检视操作栏：位于卡片外底部，只保留放回按钮（360° 拖拽自由翻面） */

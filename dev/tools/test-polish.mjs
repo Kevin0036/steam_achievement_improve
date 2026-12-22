@@ -172,7 +172,7 @@ test('导出：默认全选，按年份和搜索挑卡，Esc 只退回选项', a
     await page.keyboard.press('Escape');
     assert.equal(await page.locator('.ac-export').count(), 1, 'Esc 不能把整个导出弹窗关掉');
     assert.equal(await page.locator('.ac-export__picker').isHidden(), true);
-    assert.equal(await page.textContent('.ac-export__option .ac-export__count'), '1');
+    assert.equal(await page.locator('.ac-export__option', { has: page.locator('[data-type="cards"]') }).locator('.ac-export__count').textContent(), '1');
     assert.deepEqual(errors, []);
     await page.close();
 });
@@ -180,7 +180,7 @@ test('导出：默认全选，按年份和搜索挑卡，Esc 只退回选项', a
 test('导出：一张都没选时不勾成就卡片，也不能只靠它开始导出', async () => {
     const { page } = await open('');
     await page.evaluate(() => window.__export.open());
-    for (const type of ['tickets', 'stamps']) {
+    for (const type of ['covers', 'tickets', 'stamps']) {
         const box = page.locator(`.ac-export__check[data-type="${type}"]`);
         if (await box.isEnabled()) await box.uncheck();
     }

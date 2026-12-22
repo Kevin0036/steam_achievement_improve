@@ -5,7 +5,7 @@
  * 只依赖和正式实现约好的接口，不碰实现细节：
  *   html[data-ac-film="off|a|b"]   预览用，off 隐藏膜并恢复旧卡槽（= 第 1 轮样式）；不写 = 正式默认 A
  *   html[data-ac-origin="a|b|c"]   新卡来处，显式写了才走新的入册路径（标准 / 厚重两档都有）；
- *                                  不写：标准档 = 恢复原版（HEAD）演出（金环、无来处路径、无 data-inserting），厚重档 = 默认 B
+ *                                  不写：标准档 = 从书中央浮现再侧插，厚重档 = 默认 B
  *   .ac-page--cards > .ac-page__film   卡片页每面仅一层，简化叶（lite）不创建；膜里 .ac-film__band 负责反光
  *   入册落槽末段由实现临时给目标 .ac-slot 和同一面的 .ac-page__film 加 data-inserting，播完撤掉；显式来处时不再有 .ac-intro-ring
  *   intro-tiers.html 的来处按钮多一枚 [data-origin="default"]：清掉地址栏 ?origin= 和 iframe 里的 html[data-ac-origin]
@@ -409,47 +409,36 @@ const rgbOf = css => (css.match(/[\d.]+/g) ?? []).slice(0, 3).map(Number);
 const lumaOf = ([r, g, b]) => 0.2126 * r + 0.7152 * g + 0.0722 * b;
 const within = (a, b, eps) => a.every((v, i) => Math.abs(v - b[i]) <= eps);
 
-// §2.2：窗口是凹进去的，灯在左上（--ac-light-az 215deg）。
-// 上、左内斜面背光 = 暗（--win-dim，中间调，约为亮面亮度的 0.55–0.7，不能再近黑）；下、右内斜面迎光 = 亮（--win-lit，值不变）。
-const BEVEL = {
-    grid: { lit: [0xb4, 0xb0, 0xa3], dim: [0x7c, 0x79, 0x70] },
-    dots: { lit: [0xc9, 0xb4, 0x8d], dim: [0x8f, 0x7f, 0x63] },
-    astral: { lit: [0xa4, 0xb3, 0xd6], dim: [0x5a, 0x62, 0x76] },
-    velvet: { lit: [0xd7, 0xcc, 0xaa], dim: [0x85, 0x7e, 0x69] },
-};
-for (const [album, want] of Object.entries(BEVEL)) {
-    for (const [name, query, width] of [['单卡', '', 0.65], ['四卡', 'perPage=4', 0.5]]) {
-        test(`§2.2 开窗斜面 · ${album} · ${name}：凹窗读法，上、左暗，下、右亮`, async t => {
-            const page = await cardpack(t, `film=a&at=12&album=${album}${query ? `&${query}` : ''}`);
-            const got = await page.evaluate(() => {
-                const book = document.querySelector('.ac-book');
-                const slot = document.querySelector('.ac-leaf[data-visible] .ac-slot:not(.ac-slot--empty)');
-                const s = getComputedStyle(slot, '::after');
-                return {
-                    top: s.borderTopColor, right: s.borderRightColor, bottom: s.borderBottomColor, left: s.borderLeftColor,
-                    widthPx: parseFloat(s.borderTopWidth),
-                    unit: book.clientHeight / 100,
-                    shadow: s.boxShadow,
-                };
-            });
-            const [top, right, bottom, left] = [got.top, got.right, got.bottom, got.left].map(rgbOf);
-            assert.deepEqual([top, bottom], [left, right], `上 = 左、下 = 右：${JSON.stringify(got)}`);
-            assert.deepEqual(bottom, want.lit, `下、右 = --win-lit：${got.bottom}`);
-            assert.ok(within(top, want.dim, 6), `上、左应约为 --win-dim ${want.dim}，实际 ${got.top}`);
-            assert.ok(lumaOf(bottom) > lumaOf(top), '下、右要比上、左亮（迎光）');
-            const ratio = lumaOf(top) / lumaOf(bottom);
-            assert.ok(ratio >= 0.5 && ratio <= 0.75, `暗面 / 亮面亮度比 ${ratio.toFixed(2)}，应在 0.5–0.75`);
-            assert.ok(lumaOf(top) >= 85, `暗面不能近黑（亮度 ${lumaOf(top).toFixed(0)}）`);
-            // Chrome 把边框宽度向下取整到整数设备像素，所以只比到 1px 以内
-            const wantPx = width * got.unit;
-            assert.ok(got.widthPx <= wantPx + 0.01 && got.widthPx > wantPx - 1.01, `斜面宽度 ${got.widthPx}px，应约 ${wantPx.toFixed(2)}px（${width}cqh）`);
-            assert.match(got.shadow, /rgba\(0, 0, 0, 0\.6\)/, '外圈 0.06cqh 描边保留，负责把窗口和纸面切开');
+// 1.3 起是透明护卡袋：没有卡纸边框；绷紧线和角褶只贴在有卡的袋上，空袋是一张平膜
+for (const album of ['grid', 'dots', 'astral', 'velvet']) {
+    for (const [name, query] of [['单卡', ''], ['四卡', '&perPage=4']]) {
+        test(`护卡袋 · ${album} · ${name}：没有边框，有卡的袋才起褶，空袋和抽走卡的袋是平的`, async t => {
+            const page = await cardpack(t, `film=a&at=9999&album=${album}${query}`);
+            const read = () => page.evaluate(() => [...document.querySelectorAll('.ac-page--cards')].flatMap(face => {
+                const film = getComputedStyle(face.querySelector(':scope > .ac-page__film'));
+                return [...face.querySelectorAll(':scope > .ac-slot')].map(slot => ({
+                    empty: slot.classList.contains('ac-slot--empty') || slot.hasAttribute('data-inspecting'),
+                    creased: film.getPropertyValue(`--tense-${slot.dataset.slot}`).trim().startsWith('url('),
+                    sheet: film.getPropertyValue('--film-sheet').trim().startsWith('url('),
+                    border: parseFloat(getComputedStyle(slot, '::after').borderTopWidth),
+                }));
+            }));
+            const slots = await read();
+            assert.ok(slots.some(s => !s.empty), '要有插着卡的袋');
+            if (query) assert.ok(slots.some(s => s.empty), '最后一页要有空袋');
+            const check = list => list.forEach(s => assert.deepEqual([s.creased, s.sheet, s.border], [!s.empty, true, 0], JSON.stringify(list)));
+            check(slots);
+            await page.locator('.ac-leaf[data-visible] .ac-card[tabindex="0"]').first().press('Enter');
+            await page.waitForSelector('.ac-inspect[data-phase="ready"]');
+            const pulled = await read();
+            assert.equal(pulled.filter(s => s.empty).length, slots.filter(s => s.empty).length + 1);
+            check(pulled);
         });
     }
 }
 
-// §3.4 / §2.1：膜光带 A .07、B .14（原来 .10 / .26）
-for (const [film, want] of [['a', 0.07], ['b', 0.14]]) {
+// 膜光带：护卡袋的反光要少，不能盖住卡面上的字
+for (const [film, want] of [['a', 0.045], ['b', 0.045]]) {
     test(`§3.4 膜光带强度 · 膜 ${film.toUpperCase()}：--film-band = ${want}，光带渐变峰值同步`, async t => {
         const page = await cardpack(t, `film=${film}&at=12`);
         const got = await page.evaluate(() => {
@@ -506,7 +495,7 @@ const HOVER_SPOTS = [[0.5, 0.01], [0.5, 0.99], [0.01, 0.5], [0.99, 0.5], [0.12, 
 const peak = (samples, key) => Math.max(...samples.map(s => Math.abs(s[key])));
 
 // §3.1：开膜时卡片在膜下面，不能放大、不能翘出窗口
-for (const [name, query, ri] of [['单卡', '', 2.4], ['四卡', 'perPage=4', 1.15]]) {
+for (const [name, query, ri] of [['单卡', '', 2.96], ['四卡', 'perPage=4', 1.4]]) {
     for (const film of ['a', 'b']) {
         test(`§3.1 开膜悬停 · ${name} · 膜 ${film.toUpperCase()}：两轴倾角 ≤ 5°，不放大，卡片按窗口圆角裁切`, async t => {
             const page = await cardpack(t, `film=${film}&at=12${query ? `&${query}` : ''}`);
@@ -832,7 +821,9 @@ function assertInsertionPath(run, { path, attr, label, maxMs, filmOff = false })
     const first = Math.min(...run.log.on.map(e => e.t));
     const ratio = (first - run.t0) / elapsed;
     assert.ok(ratio >= 0.75 && ratio < 1, `data-inserting 应在演出末段出现，实际在 ${(ratio * 100).toFixed(0)}%`);
-    assert.equal(run.log.entry.opacity, 1);
+    // 标准档不写来处时从书中央浮起来，显式来处一上来就是实的
+    if (path === 'float') assert.ok(run.log.entry.opacity < 1, JSON.stringify(run.log.entry));
+    else assert.equal(run.log.entry.opacity, 1);
     assert.equal(Boolean(run.log.sleeve), path === 'b');
     if (path === 'a') assert.ok(run.log.entry.y > 0);
     if (path === 'c') assert.ok(run.log.entry.scale > 1.2);
@@ -879,24 +870,8 @@ function assertInsertionPath(run, { path, attr, label, maxMs, filmOff = false })
     assert.ok(run.visibleHasCard, '入册后要看得到这张卡');
 }
 
-/** 不写 origin 的标准档：恢复原版（HEAD）演出。没有来处路径，没有 data-inserting / 替身互补裁切 / 推光，落槽还是那圈金环。 */
-function assertOriginalStandard(run, { label = '标准' } = {}) {
-    assert.ok(run.name, `册子里要有「${label}」档的卡`);
-    const elapsed = run.t1 - run.t0;
-    assert.ok(elapsed > 2000 && elapsed < 4500, `原版标准档约 2.3–4.0s，实际 ${elapsed.toFixed(0)}ms`);
-    assert.deepEqual(run.log.on, [], `不写 origin 的标准档不该出现 data-inserting：${JSON.stringify(run.log.on)}`);
-    assert.equal(Boolean(run.log.sleeve), false, '没有卡套（卡套只属于来处 B）');
-    assert.equal(run.log.cover, undefined, '没有替身半平面裁切');
-    assert.equal(run.log.under, undefined, '没有真卡互补显现');
-    assert.notEqual(run.log.pulse, true, '没有膜面推光');
-    assert.ok(run.log.rings >= 1, `原版演出落槽有一圈金环 .ac-intro-ring：${run.log.rings}`);
-    assert.ok(run.log.entry && run.log.entry.opacity < 1, `原版从小处淡入起手（opacity<1），实际 ${JSON.stringify(run.log.entry)}`);
-    assert.deepEqual(run.leftover, {
-        inserting: 0, intro: 0, incoming: 0, bookIntro: false, bookTransform: '', transients: [], origin: null,
-    });
-    assert.ok(run.films.length >= 2 && run.films.every(n => n === 1), `演出后每个卡页一层膜：${run.films}`);
-    assert.ok(run.visibleHasCard, '入册后要看得到这张卡');
-}
+/** 不写 origin 的标准档：从书中央浮现、翻面，再和其他来处一样从侧面插进卡袋 */
+const assertDefaultStandard = (run, { label = '标准' } = {}) => assertInsertionPath(run, { path: 'float', attr: null, label, maxMs: 7000 });
 
 for (const [binding, slot, film, tier, mirror = false] of [
     ['newest', 0, 'off', 'heavy'], ['newest', 1, 'b', 'heavy'],
@@ -947,13 +922,13 @@ for (const origin of ['a', 'b', 'c']) {
     }
 }
 
-test('不写 origin · 标准档：恢复原版（HEAD）演出，不走来处路径，膜 A / B 下都一样', async t => {
+test('不写 origin · 标准档：从书中央浮现，侧着插进卡袋，膜 A / B 下都一样', async t => {
     for (const film of ['a', 'b']) {
         const page = await cardpack(t, `film=${film}`);
         assert.equal(await page.evaluate(() => document.documentElement.hasAttribute('data-ac-origin')), false);
         await page.waitForTimeout(300);
         await page.evaluate(installRecorder);
-        assertOriginalStandard(await runIntro(page, 'standard'), { label: `标准 · 膜 ${film.toUpperCase()}` });
+        assertDefaultStandard(await runIntro(page, 'standard'), { label: `标准 · 膜 ${film.toUpperCase()}` });
         await page.close();
     }
 });
@@ -970,16 +945,16 @@ test('不写 origin：预览里再写入 / 清除 data-ac-origin，两档随之�
     const page = await cardpack(t, 'film=a');
     await page.waitForTimeout(300);
     await page.evaluate(installRecorder);
-    assertOriginalStandard(await runIntro(page, 'standard'));
+    assertDefaultStandard(await runIntro(page, 'standard'));
     // 显式 a：同一份册子，立刻改走新路径
     assert.equal(await page.evaluate(() => window.__setOrigin('a')), 'a');
     await page.evaluate(resetRecorder);
     assertInsertionPath(await runIntro(page, 'standard'), { path: 'a', attr: 'a', label: '标准', maxMs: 7000 });
-    // 清除后回到原版
+    // 清除后回到默认
     assert.equal(await page.evaluate(() => window.__setOrigin(null)), null);
     assert.equal(await page.evaluate(() => document.documentElement.hasAttribute('data-ac-origin')), false);
     await page.evaluate(resetRecorder);
-    assertOriginalStandard(await runIntro(page, 'standard'));
+    assertDefaultStandard(await runIntro(page, 'standard'));
 });
 
 // ───────────────────────────────────────────────────────────────────────────
@@ -1095,7 +1070,7 @@ test('入册页：地址栏写了无效来处（zzz / q）视同默认，来处�
     }
 });
 
-test('入册页端到端：默认来处 = 标准档原版演出 / 厚重档走 B；点显式来处改走新路径；再点「默认」回到原版', async t => {
+test('入册页端到端：默认来处 = 标准档浮现 / 厚重档走 B；点显式来处就地切换；再点「默认」切回来', async t => {
     const page = await open(t, 'intro-tiers.html');
     const cardFrame = () => page.frames().find(f => f.url().includes('cardpack.html'));
     const ready = () => page.waitForFunction(() => {
@@ -1126,10 +1101,10 @@ test('入册页端到端：默认来处 = 标准档原版演出 / 厚重档走 B
         }));
     };
 
-    // 默认：标准档 = 原版（金环、没有 data-inserting / 卡套）
+    // 默认：标准档浮现后侧插（没有卡套，也没有金环）
+    const floated = got => assert.ok(got.log.on.length >= 1 && got.log.rings === 0 && !got.log.sleeve && got.log.entry.opacity < 1 && got.leftover === 0 && got.attr === null, JSON.stringify(got));
     let got = await play('standard');
-    assert.deepEqual([got.log.on.length, Boolean(got.log.sleeve), got.leftover, got.attr], [0, false, 0, null], JSON.stringify(got));
-    assert.ok(got.log.rings >= 1, '默认标准档：原版落槽金环');
+    floated(got);
 
     // 显式 A：标准档改走新路径（插入态、无金环）
     await page.click('[data-origin="a"]');
@@ -1141,8 +1116,6 @@ test('入册页端到端：默认来处 = 标准档原版演出 / 厚重档走 B
     got = await play('heavy');
     assert.ok(got.log.on.length >= 1 && got.log.rings === 0 && got.log.sleeve === true && got.leftover === 0 && got.attr === null, JSON.stringify(got));
 
-    // 再默认标准档：又是原版
-    got = await play('standard');
-    assert.deepEqual([got.log.on.length, Boolean(got.log.sleeve), got.leftover, got.attr], [0, false, 0, null], JSON.stringify(got));
-    assert.ok(got.log.rings >= 1);
+    // 再默认标准档：又是浮现
+    floated(await play('standard'));
 });

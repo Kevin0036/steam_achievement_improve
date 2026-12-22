@@ -18,7 +18,8 @@ const { chromium } = require(process.env.AC_PLAYWRIGHT_MODULE ?? 'C:/Users/Kevin
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const THEME = path.join(HERE, '..', '..', 'millennium', 'themes', 'AchievementCollection');
 const load = (file) => import(pathToFileURL(path.join(THEME, 'src/js/ac', file)).href);
-const { FIRE, HEAVY_END, HEAVY_LAND_AT, introTierOf, LIGHTNING } = await load('introfx.js');
+const { HEAVY_END, HEAVY_LAND_AT, introTierOf, STANDARD_LAND_AT } = await load('introfx.js');
+const { ARC, FORGE } = await load('introgl.js');
 const { INTRO_LEAD, renderIntroSfx } = await load('introsound.js');
 
 let browser;
@@ -351,17 +352,18 @@ async function runTier(page, tier, style = null) {
 }
 
 const leftovers = (page) => page.evaluate(() => ({
-    nodes: document.querySelectorAll('.ac-intro, .ac-intro-veil, .ac-intro-burst, .ac-intro-sparks, .ac-intro-fx, .ac-intro-scorch').length,
+    nodes: document.querySelectorAll('.ac-intro, .ac-intro-veil, .ac-intro-burst, .ac-intro-sparks, .ac-intro-fx, .ac-intro-overlay, .ac-intro-film, [data-seated]').length,
     incoming: document.querySelectorAll('.ac-slot[data-incoming]').length,
     intro: document.querySelector('.ac-book').hasAttribute('data-intro'),
     transform: document.querySelector('.ac-book').style.transform,
 }));
 
-for (const [tier, style, min, max] of [
-    ['fast', 'lightning', 1500, 2600],
-    ['fast', 'fire', 2700, 3900],
-    ['standard', null, 2300, 4000],
-    ['heavy', null, 4000, 6500],
+// 上限只防卡住不收尾：起播前要翻到那一页、等封面图，机器忙的时候会多出一两秒
+for (const [tier, style, min] of [
+    ['fast', 'lightning', ARC.end],
+    ['fast', 'fire', FORGE.end],
+    ['standard', null, STANDARD_LAND_AT],
+    ['heavy', null, HEAVY_END],
 ]) {
     test(`入册「${style ?? tier}」：时长对得上，播完不留残余`, async () => {
         const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
@@ -375,7 +377,7 @@ for (const [tier, style, min, max] of [
         const { name, elapsed } = await runTier(page, tier, style);
         console.log(style ?? tier, name, `${Math.round(elapsed)}ms`);
         assert.ok(name, '要有这一档的卡');
-        assert.ok(elapsed > min && elapsed < max, `${tier} 播了 ${elapsed.toFixed(0)}ms`);
+        assert.ok(elapsed > min && elapsed < min + 3000, `${tier} 播了 ${elapsed.toFixed(0)}ms`);
         assert.deepEqual(await leftovers(page), { nodes: 0, incoming: 0, intro: false, transform: '' });
         const visible = await page.locator('.ac-leaf[data-visible] .ac-card').allTextContents();
         assert.ok(visible.join(' ').includes(name), `入册后要看得到 ${name}`);
@@ -384,59 +386,50 @@ for (const [tier, style, min, max] of [
     });
 }
 
-test('快速通关：卡片垂直落下，不倾斜、不横移', async () => {
-    const moments = { lightning: [120, 200, 280], fire: [FIRE.start + 60, FIRE.start + 140, FIRE.start + 220] };
+/** 等替身卡挂上动画（节点先挂、动画稍后才加），全部停住，好按时刻查看 */
+async function freeze(page, style) {
+    await page.evaluate((fast) => { window.__demoIntro('fast', fast); }, style);
+    await page.waitForFunction(() => document.querySelector('.ac-intro__card')?.getAnimations().length > 0);
+    await page.evaluate(() => {
+        window.__held = document.getAnimations().filter((anim) => anim.effect?.target?.closest?.('.ac-intro'));
+        window.__at = (ms) => window.__held.forEach((anim) => { anim.pause(); anim.currentTime = ms; });
+    });
+}
+
+test('快速通关：卡片就在卡槽里现身，不倾斜、不横移', async () => {
+    const moments = { lightning: [ARC.strike + 5, ARC.land + 55, ARC.end - 50], fire: [FORGE.start + 200, FORGE.land, FORGE.end - 50] };
     for (const style of ['lightning', 'fire']) {
-        const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
-        await page.goto(`${base}/preview/cardpack.html?binding=sequential&fresh=1&introSound=0`, { waitUntil: 'domcontentloaded' });
-        await page.waitForSelector('.ac-card');
-        await page.waitForTimeout(500);
-        await page.evaluate((fast) => { window.__demoIntro('fast', fast); }, style);
-        await page.waitForSelector('.ac-intro__card', { state: 'attached' });
-        // 卡片节点先挂上、动画稍后才加：没等到动画就拨时间，拨了个空
-        await page.waitForFunction(() => document.querySelector('.ac-intro__card')?.getAnimations().length > 0);
-        const rects = await page.evaluate((times) => {
-            const animations = document.getAnimations().filter((anim) => anim.effect?.target?.classList?.contains('ac-intro__card'));
-            const card = document.querySelector('.ac-intro__card');
-            return times.map((ms) => {
-                for (const anim of animations) {
-                    anim.pause();
-                    anim.currentTime = ms;
-                }
-                const box = card.getBoundingClientRect();
-                return { x: box.left + box.width / 2, y: box.top, ratio: box.height / box.width };
-            });
-        }, moments[style]);
-        const [a, b, c] = rects;
-        assert.ok(Math.abs(a.x - c.x) < 1.5, `${style} 横移了 ${Math.abs(a.x - c.x)}px`);
-        assert.ok(a.y < b.y && b.y < c.y, `${style} 应该一路往下：${JSON.stringify(rects)}`);
-        // 闪电不变形；火焰是卡通风，下落时故意拉长
-        if (style === 'lightning') assert.ok(Math.abs(a.ratio - 1.4) < 0.02, `卡片倾斜了：${a.ratio}`);
-        else assert.ok(a.ratio > 1.4, `火焰下落时应该被拉长：${a.ratio}`);
+        const { page, errors } = await openBook('binding=sequential&fresh=1&introSound=0');
+        await freeze(page, style);
+        const rects = await page.evaluate((times) => times.map((ms) => {
+            window.__at(ms);
+            const box = document.querySelector('.ac-intro__card').getBoundingClientRect();
+            return { x: box.left + box.width / 2, y: box.top + box.height / 2, height: box.height, ratio: box.height / box.width };
+        }), moments[style]);
+        const rest = rects.at(-1);
+        for (const rect of rects) {
+            assert.ok(Math.abs(rect.x - rest.x) < 1.5, `${style} 横移了：${JSON.stringify(rects)}`);
+            assert.ok(Math.abs(rect.y - rest.y) < rest.height * 0.03, `${style} 离开了卡槽：${JSON.stringify(rects)}`);
+            assert.ok(Math.abs(rect.ratio - 1.4) < 0.02, `${style} 倾斜或变形了：${JSON.stringify(rects)}`);
+        }
+        assert.deepEqual(errors, []);
         await page.close();
     }
 });
 
-test('火焰：两侧火路先烧到位，卡片之后才出现', async () => {
-    assert.ok(FIRE.race <= FIRE.start && FIRE.start < FIRE.land && FIRE.land < FIRE.burn && FIRE.burn < FIRE.end);
+test('火焰：火线从卡槽底往上走，烧到哪里卡片才露到哪里', async () => {
+    assert.ok(FORGE.start < FORGE.land && FORGE.land < FORGE.burn && FORGE.burn < FORGE.end);
     const { page, errors } = await openBook('binding=sequential&fresh=1&introSound=0');
-    await page.evaluate(() => { window.__demoIntro('fast', 'fire'); });
-    await page.waitForSelector('.ac-intro__card', { state: 'attached' });
-    // 卡片节点先挂上、动画稍后才加：没等到动画就拨时间，拨了个空
-    await page.waitForFunction(() => document.querySelector('.ac-intro__card')?.getAnimations().length > 0);
-    const opacity = await page.evaluate((moments) => {
-        const card = document.querySelector('.ac-intro__card');
-        const animations = document.getAnimations().filter((anim) => anim.effect?.target === card);
-        return moments.map((ms) => {
-            for (const anim of animations) {
-                anim.pause();
-                anim.currentTime = ms;
-            }
-            return Number(getComputedStyle(card).opacity);
-        });
-    }, [FIRE.race - 20, FIRE.start + 40]);
-    assert.equal(opacity[0], 0, '火路烧到之前卡片不能露面');
-    assert.equal(opacity[1], 1, '火路到位后卡片要落下');
+    await freeze(page, 'fire');
+    // 舞台的裁切上边界：100% 是一点没露，0% 是整张露出来
+    const hidden = await page.evaluate((times) => times.map((ms) => {
+        window.__at(ms);
+        const stage = document.querySelector('.ac-intro__card').closest('.ac-intro');
+        return parseFloat(/inset\(([-\d.]+)/.exec(getComputedStyle(stage).clipPath)?.[1]);
+    }), [0.02, 0.3, 0.6, 0.98].map((k) => FORGE.start + (FORGE.land - FORGE.start) * k));
+    assert.ok(hidden[0] > 85, `刚点着时卡片还不能露面：${hidden}`);
+    assert.ok(hidden.every((v, i) => i === 0 || v < hidden[i - 1]), `应该一路往上露：${hidden}`);
+    assert.ok(hidden[3] < 15, `烧到顶时要整张露出来：${hidden}`);
     assert.deepEqual(errors, []);
     await page.close();
 });
@@ -469,32 +462,18 @@ test('书签：中段的叶去掉星星高光但保留封面和文字，首尾�
     await page.close();
 });
 
-test('入册特效不干扰其他区域：卡槽之外不闪屏、不罩遮罩', async () => {
+test('入册特效不干扰其他区域：画布只罩卡槽附近，碰不到左页', async () => {
     for (const style of ['lightning', 'fire']) {
         const { page, errors } = await openBook('binding=sequential&fresh=1&introSound=0');
-        await page.evaluate((fast) => {
-            window.__watch = { far: 0 };
-            window.__demoIntro('fast', fast);
-            const rest = document.querySelector('.ac-book').getBoundingClientRect();
-            const watch = () => {
-                const canvas = document.querySelector('.ac-intro-fx');
-                if (canvas) {
-                    // 卡槽在右页，左页中央这块画布上不能有任何东西（全屏闪白、遮罩都会落在这里）
-                    const box = canvas.getBoundingClientRect();
-                    const scale = canvas.width / box.width;
-                    const x = (rest.left + rest.width * 0.25 - box.left) * scale;
-                    const y = (rest.top + rest.height * 0.5 - box.top) * scale;
-                    const { data } = canvas.getContext('2d').getImageData(x, y, 30, 30);
-                    for (let i = 3; i < data.length; i += 4) window.__watch.far = Math.max(window.__watch.far, data[i]);
-                }
-                requestAnimationFrame(watch);
-            };
-            requestAnimationFrame(watch);
-        }, style);
+        await page.evaluate((fast) => { window.__demoIntro('fast', fast); }, style);
         await page.waitForSelector('.ac-intro-fx', { state: 'attached' });
+        const gap = await page.evaluate(() => {
+            const book = document.querySelector('.ac-book').getBoundingClientRect();
+            const canvas = document.querySelector('.ac-intro-fx').getBoundingClientRect();
+            return (canvas.left - book.left) / book.width;
+        });
+        assert.ok(gap > 0.3, `${style} 的画布伸到了左页中央：${gap}`);
         await page.waitForSelector('.ac-intro-fx', { state: 'detached', timeout: 6000 });
-        const report = await page.evaluate(() => window.__watch);
-        assert.equal(report.far, 0, `${style} 影响到了左页`);
         assert.deepEqual(errors, []);
         await page.close();
     }
@@ -503,20 +482,19 @@ test('入册特效不干扰其他区域：卡槽之外不闪屏、不罩遮罩',
 test('快速通关不指定演出时，闪电和火焰轮流播，刷新后接着轮', async () => {
     const { page, errors } = await openBook('binding=sequential&fresh=1&introSound=0');
     const play = () => page.evaluate(async () => {
-        const seen = new Set();
-        const watch = setInterval(() => {
-            if (document.querySelector('.ac-intro-fx')) seen.add(document.querySelector('.ac-intro-scorch') ? 'fire' : 'lightning');
-        }, 40);
-        const scorched = new MutationObserver(() => { if (document.querySelector('.ac-intro-scorch')) seen.add('fire'); });
-        scorched.observe(document.body, { childList: true, subtree: true });
+        let seen = null;
+        const watch = new MutationObserver(() => {
+            if (document.querySelector('.ac-intro-heat')) seen = 'fire';
+            if (document.querySelector('.ac-intro-plate')) seen = 'lightning';
+        });
+        watch.observe(document.body, { childList: true, subtree: true });
         await window.__demoIntro('fast');
-        clearInterval(watch);
-        scorched.disconnect();
-        return seen.has('fire') ? 'fire' : 'lightning';
+        watch.disconnect();
+        return seen;
     });
     const first = await play();
     const second = await play();
-    assert.notEqual(first, second);
+    assert.deepEqual([first, second].sort(), ['fire', 'lightning']);
     await page.reload({ waitUntil: 'domcontentloaded' });
     await page.waitForSelector('.ac-card');
     await page.waitForTimeout(500);
@@ -530,14 +508,25 @@ test('闪电和火焰的画布真的画出了东西，全程不报错', async ()
         const { page, errors } = await openBook('binding=sequential&fresh=1&introSound=0');
         await page.evaluate((fast) => { window.__demoIntro('fast', fast); }, style);
         await page.waitForSelector('.ac-intro-fx', { state: 'attached' });
-        await page.waitForTimeout(700);
-        const lit = await page.evaluate(() => {
-            const canvas = document.querySelector('.ac-intro-fx');
-            const { data } = canvas.getContext('2d').getImageData(0, 0, canvas.width, canvas.height);
-            let count = 0;
-            for (let i = 3; i < data.length; i += 16) if (data[i] > 24) count += 1;
-            return count;
-        });
+        // WebGL 画完这一帧就会清掉，所以排在它后面同一帧里抄出来数
+        const lit = await page.evaluate(() => new Promise((resolve) => {
+            const copy = document.createElement('canvas');
+            const pen = copy.getContext('2d', { willReadFrequently: true });
+            const until = performance.now() + 1000;
+            let most = 0;
+            const count = () => {
+                const canvas = document.querySelector('.ac-intro-fx');
+                if (!canvas || performance.now() > until) return resolve(most);
+                [copy.width, copy.height] = [canvas.width, canvas.height];
+                pen.drawImage(canvas, 0, 0);
+                const { data } = pen.getImageData(0, 0, copy.width, copy.height);
+                let n = 0;
+                for (let i = 3; i < data.length; i += 16) if (data[i] > 24) n += 1;
+                most = Math.max(most, n);
+                requestAnimationFrame(count);
+            };
+            requestAnimationFrame(count);
+        }));
         assert.ok(lit > 200, `${style} 画布上只有 ${lit} 个亮点`);
         await page.waitForSelector('.ac-intro-fx', { state: 'detached', timeout: 6000 });
         assert.deepEqual(errors, []);
@@ -552,7 +541,7 @@ test('音效的落点对得上动画的落槽', async () => {
     await page.waitForSelector('.ac-card');
     await page.mouse.click(8, 8);
     await page.waitForTimeout(400);
-    for (const [tier, style, act, land] of [['fast', 'lightning', 'lightning', LIGHTNING.land], ['fast', 'fire', 'fire', FIRE.land], ['heavy', null, 'heavy', HEAVY_LAND_AT]]) {
+    for (const [tier, style, act, land] of [['fast', 'lightning', 'lightning', ARC.land], ['fast', 'fire', 'fire', FORGE.land], ['standard', null, 'standard', STANDARD_LAND_AT], ['heavy', null, 'heavy', HEAVY_LAND_AT]]) {
         await page.evaluate(() => { window.__sound.starts.length = 0; });
         await runTier(page, tier, style);
         const started = await page.evaluate(() => window.__sound.starts);
@@ -561,6 +550,38 @@ test('音效的落点对得上动画的落槽', async () => {
         const soundLand = started[0].delay * 1000 + INTRO_LEAD[act] - started[0].offset * 1000;
         assert.ok(Math.abs(soundLand - land) < 150, `${act} 声音落点 ${soundLand.toFixed(0)} / 动画 ${land}`);
     }
+    await page.close();
+});
+
+test('标准和厚重从侧面插进去，落槽的震动也是横的', async () => {
+    const { page, errors } = await openBook('binding=sequential&fresh=1&introSound=0');
+    for (const tier of ['standard', 'heavy']) {
+        const seen = await page.evaluate(async (name) => {
+            const book = document.querySelector('.ac-book');
+            const range = { x: [0, 0], y: 0, side: null };
+            let on = true;
+            const watch = () => {
+                const slot = document.querySelector('.ac-slot[data-inserting]');
+                if (slot) range.side = slot.closest('.ac-page--left') ? 'left' : 'right';
+                const css = getComputedStyle(book).transform;
+                if (css !== 'none') {
+                    const m = new DOMMatrix(css);
+                    range.x = [Math.min(range.x[0], m.e), Math.max(range.x[1], m.e)];
+                    range.y = Math.max(range.y, Math.abs(m.f));
+                }
+                if (on) requestAnimationFrame(watch);
+            };
+            watch();
+            await window.__demoIntro(name);
+            on = false;
+            return range;
+        }, tier);
+        const [back, push] = seen.side === 'right' ? seen.x : [-seen.x[1], -seen.x[0]];
+        assert.ok(push > 0.5, `${tier} 要顺着插入方向顶一下：${JSON.stringify(seen)}`);
+        assert.ok(back < 0 && -back < push, `${tier} 回弹要比顶出去的小：${JSON.stringify(seen)}`);
+        assert.equal(seen.y, 0, `${tier} 不该上下震`);
+    }
+    assert.deepEqual(errors, []);
     await page.close();
 });
 

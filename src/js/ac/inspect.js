@@ -1,14 +1,18 @@
 /** 单卡检视。只在打开时量一次书与窗口，抽出和插回共用同一条时间轴。 */
 import STR from './strings.js';
 import { createCardFront, createCardBack } from './cardview.js';
+import { addRim } from './cardrim.js';
 
 const SLIDE = 320;
 const DURATION = 700;
+const SETTLE = 260; // 放回之前先转正；ready 才有的装饰（插画放大、镭射、影子）同时退掉，见 book.css
 const clamp = (x, limit) => Math.max(-limit, Math.min(limit, x));
+// 松手后不回到正对读者，留一点侧身：厚边和纵深一直看得见
+const REST = { pitch: 8, yaw: 24 };
 const pose = (x, y, scale) => `translate(${x}px, ${y}px) scale(${scale})`;
 
 // 临界阻尼 x'' + 2ωx' + ω²(x − goal) = 0 的解析解。时间单位为秒。
-function spring(value) {
+export function spring(value) {
     return {
         value, goal: value, speed: 0,
         advance(dt, omega) {
@@ -98,7 +102,20 @@ export function inspectCard({ book, source, card, owner, applyTone, reduceMotion
         face.append(node);
         rotor.append(face);
     }
-    for (const side of ['left', 'right']) rotor.append(make('ac-inspect__edge ac-inspect__edge--' + side, 'i'));
+    const rim = addRim(rotor, { width, height });
+    mover.style.setProperty('--card-edge', rim.depth.toFixed(2) + 'px');
+    // 卡面里的层次：背景往后退、徽章浮起来，转动时错开；上面再压一层跟着角度走的镭射
+    const front = cards[0];
+    const layers = [];
+    for (const [selector, travel] of [['.ac-cf__artframe', -1.5], ['.ac-cf__rays', 0.5], ['.ac-cf__badge', 2.1], ['.ac-cf__body', 0.8]]) {
+        const node = front.querySelector(selector);
+        if (node) layers.push([node, travel * width / 100]);
+    }
+    const holo = make('ac-inspect__holo');
+    holo.append(make('', 'i'));
+    front.querySelector('.ac-cf').append(holo);
+    const cast = make('ac-inspect__cast');
+    mover.append(cast);
     mover.append(rotor);
     stage.append(mover);
     const controls = make('ac-inspect__controls');
@@ -126,13 +143,24 @@ export function inspectCard({ book, source, card, owner, applyTone, reduceMotion
     const yaw = spring(0);
     const render = () => {
         const y = turn.value + yaw.value;
-        rotor.style.transform = `perspective(1100px) rotateX(${pitch.value}deg) rotateY(${y}deg)`;
+        // 整块往后退半个厚度：摆正时正面正好落在书页平面上，和袋里露出来的那半张一样大
+        rotor.style.transform = `perspective(2300px) translateZ(${-rim.depth / 2}px) rotateX(${pitch.value}deg) rotateY(${y}deg)`;
         const back = Math.cos(y * Math.PI / 180) < 0;
         if (rotor.dataset.side !== (back ? 'back' : 'front')) {
             rotor.dataset.side = back ? 'back' : 'front';
             cards[0].setAttribute('aria-hidden', String(back));
             cards[1].setAttribute('aria-hidden', String(!back));
         }
+        rim.light(pitch.value, y);
+        // 视差只看偏离正面多少；翻到背面时归零，转回来不会跳
+        const side = Math.sin(y * Math.PI / 180);
+        const lean = back ? 0 : side;
+        const nod = Math.sin(pitch.value * Math.PI / 180);
+        for (const [node, travel] of layers) node.style.translate = `${(lean * travel * 2.2).toFixed(2)}px ${(-nod * travel * 2.2).toFixed(2)}px`;
+        holo.firstChild.style.transform = `translate(${(lean * 34).toFixed(2)}%, ${(-nod * 40).toFixed(2)}%)`;
+        // 影子落在书页上，不跟着卡片竖起来：只随侧身变窄、往背光一侧挪
+        const turned = Math.abs(Math.cos(y * Math.PI / 180));
+        cast.style.transform = `translate(${(3.4 + side * 3).toFixed(2)}cqw, 5cqw) scaleX(${(0.16 + 0.84 * turned).toFixed(3)})`;
         // 仅驱动反射的 transform，不让彩虹边框跟随弹簧逐帧重绘背景。
         for (const node of glare) {
             node.style.setProperty('--rx', pitch.value + 'deg');
@@ -160,7 +188,8 @@ export function inspectCard({ book, source, card, owner, applyTone, reduceMotion
     function hover(active) {
         for (const node of cards) node.toggleAttribute('data-hover', active);
         if (!active) {
-            pitch.goal = yaw.goal = 0;
+            pitch.goal = !reduceMotion?.matches ? REST.pitch : 0;
+            yaw.goal = !reduceMotion?.matches ? REST.yaw : 0;
             wake();
         }
     }
@@ -181,8 +210,8 @@ export function inspectCard({ book, source, card, owner, applyTone, reduceMotion
             render();
         } else if (!reduceMotion?.matches && e.pointerType !== 'touch') {
             hover(true);
-            pitch.goal = clamp((cy - e.clientY) * 18 / height, 9);
-            yaw.goal = clamp((e.clientX - cx) * 22 / width, 11);
+            pitch.goal = clamp((cy - e.clientY) * 30 / height, 15);
+            yaw.goal = clamp((e.clientX - cx) * 52 / width, 26);
             wake();
         }
     }
@@ -197,7 +226,12 @@ export function inspectCard({ book, source, card, owner, applyTone, reduceMotion
     listen(mover, 'pointerdown', e => {
         if (e.button !== 0 || drag || root.dataset.phase !== 'ready') return;
         e.preventDefault();
-        hover(false);
+        // 从现在的姿态接着转：手按着的时候不往静置角度回弹，不然甩出去的角度会差一截
+        for (const node of cards) node.removeAttribute('data-hover');
+        for (const axis of [pitch, yaw]) {
+            axis.goal = axis.value;
+            axis.speed = 0;
+        }
         root.dataset.dragging = '';
         drag = { id: e.pointerId, x: e.clientX, angle: turn.value, speed: 0, time: e.timeStamp };
         if (e.isTrusted) mover.setPointerCapture(e.pointerId);
@@ -235,6 +269,7 @@ export function inspectCard({ book, source, card, owner, applyTone, reduceMotion
         mover.style.transform = pose(dx, dy, 1);
         cancelAnimations();
         root.dataset.phase = 'ready';
+        hover(false);
     }
 
     // 袋口前，两张卡严格共用一条位移曲线。出袋后才解除静态半平面，抬升到中央。
@@ -293,19 +328,27 @@ export function inspectCard({ book, source, card, owner, applyTone, reduceMotion
             for (const a of animations) a.reverse();
             return;
         }
-        const start = rotor.style.transform;
-        const y = turn.value + yaw.value;
-        turn.value = original + Math.round((y - original) / 360) * 360;
-        pitch.value = yaw.value = 0;
         for (const node of cards) node.removeAttribute('data-hover');
-        render();
-        if (start === rotor.style.transform) return travel(true);
-        const a = animate(rotor, [{ transform: start, easing: 'ease-in-out' }, { transform: rotor.style.transform }], 260);
-        a.onfinish = () => {
-            if (disposed) return;
-            cancelAnimations();
+        // 转正：每帧照常 render，明暗、影子和视差一起回到原位，再沿原路进袋
+        const from = [turn.value, pitch.value, yaw.value];
+        const to = original + Math.round((turn.value + yaw.value - original) / 360) * 360;
+        const span = Math.abs(from[0] - to) > 90 ? SETTLE * 1.6 : SETTLE; // 背面朝上时要多转半圈，慢一点
+        const startedAt = win.performance.now();
+        const settle = (now) => {
+            const t = Math.min(1, Math.max(0, (now - startedAt) / span));
+            const left = 1 - t * t * (3 - 2 * t);
+            turn.value = to + (from[0] - to) * left;
+            pitch.value = from[1] * left;
+            yaw.value = from[2] * left;
+            render();
+            if (t < 1) {
+                frame = win.requestAnimationFrame(settle);
+                return;
+            }
+            frame = 0;
             travel(true);
         };
+        frame = win.requestAnimationFrame(settle);
     }
     // 书外的桌面同样可点，压暗范围仍只限于书本。
     listen(book.parentElement, 'click', e => {

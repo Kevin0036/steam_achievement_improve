@@ -13,13 +13,16 @@ function harness({ binding = 'newest', running = false, options: extraOptions = 
     let state = { phase: 'ready', cards: [{ appid: 1, name: 'A', completedAt: 2023 }, { appid: 2, name: 'B', completedAt: 2024 }],
         dates: { running, unavailable: new Set() }, intro: { appids: [], ready: false }, upgrade: { changes: [] }, manualRevision: 0, owner: {} };
     let hooks = [], cursor = 0, effects = [], listener, yearReads = 0, sorts = 0, classes = [];
-    const books = [], introduced = [], upgraded = [], notices = [];
+    const books = [], introduced = [], upgraded = [], news = [];
     const options = { '卡册装订方式': binding, '年份特殊页': '开启', ...extraOptions };
     const listeners = new Map(), dispatched = [];
+    const timers = new Map(); let timerId = 0;
     const win = { addEventListener(type, fn) { listeners.set(type, fn); }, removeEventListener() {}, dispatchEvent(event) { dispatched.push(event.type); },
-        setTimeout() { return 0; }, clearTimeout() {} };
+        setTimeout(fn) { timers.set(++timerId, fn); return timerId; }, clearTimeout(id) { timers.delete(id); } };
+    /** 定时器默认不走，测试要它到点时自己调 */
+    const runTimers = () => { const due = [...timers.values()]; timers.clear(); for (const fn of due) fn(); };
     globalThis.window = win;
-    let seenGuide = !guideDue;
+    let introDue = guideDue === true ? 'guide' : guideDue || null;
     const stubNode = () => ({ append() { this.lastChild = stubNode(); }, setAttribute() {}, addEventListener() {} });
     const host = { ownerDocument: { defaultView: win, createElement: stubNode }, replaceChildren() {}, querySelector() {} };
     const changed = (a, b) => !a || !b || a.length !== b.length || a.some((v, i) => v !== b[i]);
@@ -42,21 +45,20 @@ function harness({ binding = 'newest', running = false, options: extraOptions = 
     const deps = { getReact: () => React, getReactDom() {}, getThemeOption: (key, fallback) => options[key] ?? fallback,
         isPluginMode: () => false, ensureNodeStyles() {}, store, cache,
         createBook(_host, opts) { const book = { opts, initialCards: opts.cards.slice(), cards: opts.cards.slice(), updates: [], replacements: [], intros: [], page: 0, position: {},
-            destroy() { this.destroyed = true; }, updateCard(id, card, options) { this.updates.push({ id, options }); this.cards[this.cards.findIndex(c => c.appid === id)] = card; },
+            destroy() { this.destroyed = true; }, refreshCover() {}, updateCard(id, card, options) { this.updates.push({ id, options }); this.cards[this.cards.findIndex(c => c.appid === id)] = card; },
             replaceCards(cards) { this.replacements.push(cards); this.cards = cards.slice(); },
             introduce(cards, ids) { this.cards = cards.slice(); this.intros.push(ids); return new Promise(resolve => { this.completeIntro = resolve; }); },
             upgrades: [],
             upgrade(cards, changes) { this.cards = cards.slice(); this.upgrades.push(changes.map(c => c.appid)); return new Promise(resolve => { this.completeUpgrade = resolve; }); } }; books.push(book); return book; },
-        openExportDialog() {}, openHiddenCardsDialog() {}, markOnboardingSeen() { seenGuide = true; }, shouldShowOnboarding: () => !seenGuide, showOnboarding() { return { destroy() {} }; },
-        markTreeNoticeSeen() {}, shouldShowTreeNotice: () => false, showTreeNotice() {},
-        waitForInspectNotice(_host, change) { notices.push(change); },
+        openExportDialog() {}, openHiddenCardsDialog() {}, markIntroSeen() { introDue = null; }, pendingIntro: () => introDue, showOnboarding() { return { destroy() {} }; },
+        showWhatsNew(_host, options) { news.push(options); return { destroy() {} }; }, exportCover: () => ({}),
         readReading: () => ({ ...reading }), applyBadgeLine() {}, TREE_FEATURE: treeFeature, openReadingSettings() {},
         yearKeyOf: card => { yearReads++; return card.completedAt; },
         sortCards: cards => { sorts++; return [...cards].sort((a, b) => (b.completedAt ?? 0) - (a.completedAt ?? 0)); },
         createCardView, createYearSnapshot, sameYearSnapshot, cardBeforeUpgrade, stripCustomArt, tagged: () => ({ log() {} }), STR };
     const Page = new Function(...Object.keys(deps), source + '\nreturn Page;')(...Object.values(deps));
     function render(patch = {}) { state = { ...state, ...patch }; listener?.(); cursor = 0; effects = []; classes = []; Page(); for (const effect of effects) effect(); }
-    return { render, books, introduced, upgraded, dispatched, notices, setOptions: patch => Object.assign(options, patch), get state() { return state; },
+    return { render, books, introduced, upgraded, dispatched, news, runTimers, setOptions: patch => Object.assign(options, patch), get state() { return state; },
         notify: detail => listeners.get('ac:update-notice')?.({ detail }), opens: () => dispatched.filter(type => type === 'ac:update-open').length,
         reads: () => yearReads, sorts: () => sorts, classes: () => classes };
 }
@@ -89,24 +91,24 @@ test('the fill-in button only counts undated cards that are known to be unavaila
     assert.equal(h.classes().includes('ac-date-open'), false, '别的账号的只读卡不能在这里补');
 });
 
-test('检视提示等引导、同步与入册完成，更新弹窗等检视提示关闭', () => {
-    const fresh = harness({ guideDue: true });
-    fresh.render();
-    assert.equal(fresh.notices.length, 0);
-    const h = harness();
-    h.render({ fromCache: true });
-    h.render({ fromCache: false, syncing: true });
-    h.render({ syncing: false, intro: { appids: [2], ready: false } });
-    assert.equal(h.notices.length, 0);
+test('老用户的 1.3 更新提示等入册播完才弹，新版本提醒再等它看完', () => {
+    const h = harness({ guideDue: 'news' });
+    h.render({ intro: { appids: [2], ready: false } });
+    h.runTimers();
+    h.render();
+    assert.equal(h.news.length, 0);
     h.render({ intro: { appids: [], ready: false } });
-    assert.equal(h.notices.length, 1);
-    h.notices[0](true);
-    h.notify({ latest: '1.3.0', prompt: true });
+    h.notify({ latest: '1.3.1', prompt: true });
+    h.runTimers();
+    h.render();
+    assert.equal(h.news.length, 1);
     h.render();
     assert.equal(h.opens(), 0);
-    h.notices[0](false);
+    h.news[0].onClose();
+    h.render();
     h.render();
     assert.equal(h.opens(), 1);
+    assert.equal(h.news.length, 1, '只弹一次');
 });
 
 test('update prompt waits for the new-card intro, then opens once', () => {

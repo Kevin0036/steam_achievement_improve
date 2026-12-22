@@ -1,7 +1,8 @@
 /**
  * 成就收藏册 · 印刷素材导出
  *
- * 把三种实体收藏品按印刷规格渲染成图片：
+ * 把四种实体收藏品按印刷规格渲染成图片：
+ *   · 册子封面与封底：JPG，烫金纹章款另配一张烫金层 PNG；
  *   · 成就卡片：正面 JPG、反面 JPG，全册共用一张烫金层 PNG；
  *   · 年度最爱票根：JPG；
  *   · 年份页徽章邮票：JPG。
@@ -20,6 +21,7 @@
  */
 
 import { BIG_SPARKS, createCardBack, createCardFront, formatCardDate, frontArtUrls } from './cardview.js';
+import { createCoverArt } from './bookcover.js';
 import { createBadgeStamp, createTicketStub, isYearKey, normalizeSelection, yearKeyOf } from './yearpages.js';
 import { getTone, toneToCss } from './tone.js';
 import { loadBadge } from './badges.js';
@@ -36,6 +38,8 @@ const FONT_URL =
     'https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@400;500;600;700;800&display=swap';
 
 const SIZES = {
+    // 封面和屏幕上同比例（786 × 1000）：165 × 210 mm。stageH 让 cqh 和书里一样，书板高是书的 97.4%
+    cover: { trimW: 1949, trimH: 2480, bleedW: 2019, bleedH: 2550, stageH: 2480 / 0.974 },
     card: { trimW: 750, trimH: 1050, bleedW: 820, bleedH: 1120 },
     ticket: {
         trimW: 1772,
@@ -196,12 +200,23 @@ export function countExportables(cards, yearSelections) {
 
 /* ── CSS / 字体 / 图片内联 ──────────────────────────────────────────────── */
 
+/** 只有变量的 :root 规则。带后代的（:root:not(…) .ac-book …）是书的样式，卡袋的膜就有近 300 KB，不能跟着每张图走 */
+const ROOT_ONLY = /(^|,)\s*:root(?:\[[^\]]*\]|:not\([^)]*\))*\s*(?=,|$)/;
 /** 只收集会出现在卡片 / 年份页上的规则；书、状态页、选择器的样式没必要带进去 */
 function relevantSelector(selector) {
     return (
-        /(^|,)\s*:root(?![\w-])/.test(selector) ||
+        ROOT_ONLY.test(selector) ||
         /(?:^|[\s,>+~])\.ac-(?:card|cf|cb|year|sr-only|export-root)(?![\w])/.test(selector) ||
         /\.ac-(?:card|cf|cb|year)__/.test(selector)
+    );
+}
+/** 封面用的规则：变量、册子配色（.ac-cardpack[data-album]）和封面画本身 */
+function coverSelector(selector) {
+    return (
+        ROOT_ONLY.test(selector) ||
+        /(^|,)\s*\.ac-cardpack(?:\[data-album="\w+"\])?\s*(?=,|$)/.test(selector) ||
+        /\.ac-cover(?:__\w|(?![\w-]))/.test(selector) ||
+        /\.ac-export-root(?![\w])/.test(selector)
     );
 }
 
@@ -209,17 +224,17 @@ function rewriteRoot(text) {
     return text.replace(/(^|,)(\s*):root(?![\w-])/g, '$1$2.ac-export-root');
 }
 
-function collectRules(rules) {
+function collectRules(rules, wanted) {
     const out = [];
     for (const rule of rules) {
         if (rule.type === RULE_STYLE) {
             const selector = rule.selectorText || '';
-            if (relevantSelector(selector)) out.push(rewriteRoot(rule.cssText));
+            if (wanted(selector)) out.push(rewriteRoot(rule.cssText));
             continue;
         }
         if (rule.type === RULE_IMPORT) {
             try {
-                if (rule.styleSheet) out.push(...collectRules(rule.styleSheet.cssRules));
+                if (rule.styleSheet) out.push(...collectRules(rule.styleSheet.cssRules, wanted));
             } catch {
                 // 跨域 @import（Google Fonts）拿不到规则；字体由 loadFontCss 单独内联
             }
@@ -227,7 +242,7 @@ function collectRules(rules) {
         }
         if (rule.type === RULE_MEDIA || rule.type === RULE_SUPPORTS) {
             try {
-                const inner = collectRules(rule.cssRules ?? []);
+                const inner = collectRules(rule.cssRules ?? [], wanted);
                 if (inner.length === 0) continue;
                 const head = rule.type === RULE_MEDIA ? '@media' : '@supports';
                 out.push(`${head} ${rule.conditionText}{${inner.join('\n')}}`);
@@ -280,7 +295,7 @@ function splitCssBlocks(text) {
 }
 
 /** 保留 :root / .ac-* 规则和必要的 @ 规则，其余丢弃 */
-function filterRawCss(text) {
+function filterRawCss(text, wanted) {
     const out = [];
     for (const raw of splitCssBlocks(stripCssComments(text))) {
         const block = raw.trim();
@@ -297,7 +312,7 @@ function filterRawCss(text) {
             }
             if (name === '@media' || name === '@supports' || name === '@layer' || name === '@container') {
                 if (brace < 0) continue;
-                const inner = filterRawCss(block.slice(brace + 1, block.lastIndexOf('}')));
+                const inner = filterRawCss(block.slice(brace + 1, block.lastIndexOf('}')), wanted);
                 if (inner) out.push(`${block.slice(0, brace)}{${inner}}`);
                 continue;
             }
@@ -307,7 +322,7 @@ function filterRawCss(text) {
         const brace = block.indexOf('{');
         if (brace < 0) continue;
         const selector = block.slice(0, brace).trim();
-        if (relevantSelector(selector)) out.push(rewriteRoot(block));
+        if (wanted(selector)) out.push(rewriteRoot(block));
     }
     return out.join('\n');
 }
@@ -346,7 +361,7 @@ function sameOriginUrl(win, url) {
 const IMPORT_RE = /@import\s+(?:url\(\s*(?:(['"])(.*?)\1|([^'")]+))\s*\)|(['"])(.*?)\4)\s*([^;]*);/gi;
 
 /** 展开本地 @import；Google Fonts 等跨域导入直接丢掉（字体另外内联） */
-async function expandImports(win, text, base, cache, depth = 0) {
+async function expandImports(win, text, base, cache, wanted, depth = 0) {
     if (depth > 4 || !text.includes('@import')) return text;
     let out = text;
     for (const match of text.matchAll(IMPORT_RE)) {
@@ -358,8 +373,8 @@ async function expandImports(win, text, base, cache, depth = 0) {
             if (url && sameOriginUrl(win, url)) {
                 try {
                     const raw = await fetchCssText(win, url, cache);
-                    const expanded = await expandImports(win, raw, url, cache, depth + 1);
-                    const filtered = filterRawCss(expanded);
+                    const expanded = await expandImports(win, raw, url, cache, wanted, depth + 1);
+                    const filtered = filterRawCss(expanded, wanted);
                     if (filtered) replacement = /^[a-z]/i.test(suffix) ? `@media ${suffix}{${filtered}}` : filtered;
                 } catch {
                     // 拿不到就当作没有这个导入
@@ -371,7 +386,7 @@ async function expandImports(win, text, base, cache, depth = 0) {
     return out;
 }
 
-async function collectCss(doc) {
+async function collectCss(doc, wanted = relevantSelector) {
     const win = doc.defaultView;
     const docs = [doc];
     if (win?.document && win.document !== doc) docs.push(win.document);
@@ -397,7 +412,7 @@ async function collectCss(doc) {
 
             let relevant;
             try {
-                relevant = collectRules(sheet.cssRules);
+                relevant = collectRules(sheet.cssRules, wanted);
             } catch {
                 // 跨域样式表（没有 CORS 头）拿不到规则
                 continue;
@@ -414,10 +429,10 @@ async function collectCss(doc) {
             if (raw) {
                 raw = stripCssComments(raw);
                 if (raw.includes('@import')) {
-                    raw = await expandImports(win, raw, href || win?.location?.href || '', cache);
+                    raw = await expandImports(win, raw, href || win?.location?.href || '', cache, wanted);
                 }
             }
-            const filtered = raw ? filterRawCss(raw) : '';
+            const filtered = raw ? filterRawCss(raw, wanted) : '';
             push(filtered || relevant.join('\n'));
         }
     }
@@ -703,6 +718,7 @@ function gradientNodeToImage(doc, node, fallback) {
 }
 
 function replaceGradientText(doc, root) {
+    for (const node of [...root.querySelectorAll('.ac-cover__name')]) gradientNodeToImage(doc, node, '#e6cf9a');
     for (const node of [...root.querySelectorAll('.ac-cf__perfect span')]) {
         gradientNodeToImage(doc, node, '#6ff09a');
     }
@@ -770,14 +786,16 @@ async function svgToImage(doc, svgText) {
     return img;
 }
 
-async function rasterizeStage(doc, root, cssText, width, height, crop) {
+async function rasterizeStage(doc, root, cssText, width, height, crop, transparent = false) {
     const img = await svgToImage(doc, serializeStage(doc, root, cssText, width, height));
     const canvas = doc.createElement('canvas');
     canvas.width = Math.max(1, Math.round(crop.w));
     canvas.height = Math.max(1, Math.round(crop.h));
     const ctx = canvas.getContext('2d');
-    ctx.fillStyle = '#fff';
-    ctx.fillRect(0, 0, canvas.width, canvas.height);
+    if (!transparent) {
+        ctx.fillStyle = '#fff';
+        ctx.fillRect(0, 0, canvas.width, canvas.height);
+    }
     ctx.imageSmoothingEnabled = true;
     ctx.imageSmoothingQuality = 'high';
     ctx.drawImage(img, crop.x, crop.y, crop.w, crop.h, 0, 0, canvas.width, canvas.height);
@@ -1237,6 +1255,37 @@ async function renderFoil(ctx, card) {
     }
 }
 
+/** 封面或封底一张。foil 为 true 时只留烫金的部分，透明背景 */
+async function renderCover(ctx, face, foil = false) {
+    const { doc, host, cards, owner, coverCss, cover } = ctx;
+    const size = SIZES.cover;
+    const root = createStage(doc, size.bleedW, size.bleedH);
+    if (foil) root.style.background = 'transparent';
+    host.append(root);
+    try {
+        // 盒子高度 = 整本书的高度：封面里的 cqh 和屏幕上算出来一样
+        const stage = el(doc, 'div', null, { style: `position:absolute;left:0;top:0;width:${size.bleedW}px;height:${size.stageH}px;container-type:size;` });
+        const pack = el(doc, 'div', 'ac-cardpack', { style: `position:absolute;inset:0;width:auto;height:auto;min-height:0;background:none;`, 'data-album': cover.album === 'grid' ? null : cover.album });
+        const art = createCoverArt(doc, { cards, owner, style: cover.style, face, showStats: cover.showStats });
+        art.dataset.print = foil ? 'foil' : 'full';
+        art.style.cssText = `inset:auto;left:0;top:0;width:${size.bleedW}px;height:${size.bleedH}px;--cover-bleed:${BLEED}px;`;
+        for (const img of art.querySelectorAll('img')) img.loading = 'eager';
+        pack.append(art);
+        stage.append(pack);
+        root.append(stage);
+        await settleImages(doc, root);
+        replaceGradientText(doc, root);
+        await inlineImages(doc, root);
+        const canvas = await rasterizeStage(doc, root, coverCss, size.bleedW, size.bleedH, { x: 0, y: 0, w: size.bleedW, h: size.bleedH }, foil);
+        const name = face === 'front' ? STR.export.coverFront : STR.export.coverBack;
+        const win = doc.defaultView;
+        await ctx.addFile(`${STR.export.folderCovers}/${name}${foil ? `_${STR.export.foil}.png` : '.jpg'}`, foil ? await pngFile(win, canvas) : await jpegFile(win, canvas));
+        canvas.width = 0;
+    } finally {
+        root.remove();
+    }
+}
+
 async function renderTicket(ctx, item) {
     const { doc, host, cssText, size } = ctx;
     const root = createStage(doc, size.trimW, size.stageH);
@@ -1294,6 +1343,9 @@ async function renderStamp(ctx, item) {
     }
 }
 
+/** 封面要出几个文件：封面、封底，烫金纹章款再各配一张烫金层 */
+const coverFiles = (cover) => (cover?.style === 'foil' ? 4 : 2);
+
 /* ── 导出主流程 ─────────────────────────────────────────────────────────── */
 
 /**
@@ -1310,6 +1362,7 @@ export async function buildExportZip({
     types = { cards: true, tickets: true, stamps: true },
     cardIds = null,
     borderlessBack = false,
+    cover = null,
     onProgress = null,
     cancelToken = null,
 }) {
@@ -1322,11 +1375,13 @@ export async function buildExportZip({
         .filter(({ card }) => !picked || picked.has(card.appid));
     const assets = planAssets(list, yearSelections);
     const chosen = {
+        covers: types.covers === true && !!cover && list.length > 0,
         cards: types.cards !== false && ordered.length > 0,
         tickets: types.tickets !== false && assets.tickets.length > 0,
         stamps: types.stamps !== false && assets.stamps.length > 0,
     };
     const total =
+        (chosen.covers ? coverFiles(cover) : 0) +
         (chosen.cards ? ordered.length * 2 + 1 : 0) +
         (chosen.tickets ? assets.tickets.length : 0) +
         (chosen.stamps ? assets.stamps.length : 0);
@@ -1338,7 +1393,7 @@ export async function buildExportZip({
     if (total === 0) return { blob: null, fileName: '', files: [], failed, cancelled: false };
     onProgress?.({ done: 0, total, label: STR.export.preparing });
 
-    const [fontCss, cssText] = await Promise.all([loadFontCss(doc), collectCss(doc)]);
+    const [fontCss, cssText, coverText] = await Promise.all([loadFontCss(doc), collectCss(doc), chosen.covers ? collectCss(doc, coverSelector) : '']);
     const fullCss = [cssText, fontCss, BASE_CSS].filter(Boolean).join('\n');
     await waitForFonts(doc);
 
@@ -1364,6 +1419,9 @@ export async function buildExportZip({
         host,
         owner,
         cssText: fullCss,
+        cards: list,
+        cover,
+        coverCss: [coverText, fontCss, BASE_CSS].filter(Boolean).join('\n'),
         size: SIZES.card,
         borderlessBack,
         async addFile(path, blob) {
@@ -1376,6 +1434,17 @@ export async function buildExportZip({
     };
 
     try {
+        if (chosen.covers) {
+            for (const [face, foil] of [['front', false], ['back', false], ['front', true], ['back', true]].slice(0, coverFiles(cover))) {
+                if (cancelled()) break;
+                try {
+                    await renderCover(ctx, face, foil);
+                } catch {
+                    failed.push(`${face === 'front' ? STR.export.coverFront : STR.export.coverBack}${foil ? STR.export.foil : ''}`);
+                }
+                await sleep(win, 0);
+            }
+        }
         if (chosen.cards) {
             report: for (const { card, serial } of ordered) {
                 if (cancelled()) break report;
@@ -1425,6 +1494,8 @@ export async function buildExportZip({
     const now = new Date();
     const readme = STR.export.readme({
         date: dateText(now),
+        coverCount: chosen.covers ? 2 : 0,
+        coverFoil: chosen.covers && cover.style === 'foil',
         cardCount: chosen.cards ? ordered.length : 0,
         borderlessBack: chosen.cards && borderlessBack,
         ticketCount: chosen.tickets ? assets.tickets.length : 0,
@@ -1475,7 +1546,7 @@ function saveBlob(doc, name, blob) {
  * 一键导出入口。host 必须是覆盖卡册的定位容器；弹窗自己管理生命周期。
  * @returns {{ close: () => void }}
  */
-export function openExportDialog({ host, cards, owner = {}, yearSelections = {}, binding = 'sequential', yearPages = false, onClose }) {
+export function openExportDialog({ host, cards, owner = {}, yearSelections = {}, binding = 'sequential', yearPages = false, cover = null, onClose }) {
     const doc = host.ownerDocument;
     const win = doc.defaultView;
     const { cardCount, ticketCount, stampCount } = countExportables(cards, yearSelections);
@@ -1502,7 +1573,17 @@ export function openExportDialog({ host, cards, owner = {}, yearSelections = {},
 
     const options = el(doc, 'div', 'ac-export__options');
     const checks = {};
+    const coverCount = cover && cardCount > 0 ? coverFiles(cover) : 0; // 文件数；窗口里按张数写 2
     const rows = [
+        ...(cover
+            ? [{
+                  type: 'covers',
+                  count: coverCount > 0 ? 2 : 0,
+                  label: STR.export.covers,
+                  desc: STR.export.coversDesc(cover.styleName, cover.albumName, cover.style === 'foil'),
+                  empty: STR.export.emptyCards,
+              }]
+            : []),
         {
             type: 'cards',
             count: cardCount,
@@ -1722,6 +1803,7 @@ export function openExportDialog({ host, cards, owner = {}, yearSelections = {},
     let cancelToken = null;
 
     const selectedTypes = () => ({
+        covers: !!checks.covers?.checked,
         cards: checks.cards.checked,
         tickets: checks.tickets.checked,
         stamps: checks.stamps.checked,
@@ -1729,7 +1811,7 @@ export function openExportDialog({ host, cards, owner = {}, yearSelections = {},
     const selectedFiles = () => {
         const types = selectedTypes();
         const cardFiles = picked.size > 0 ? picked.size * 2 + 1 : 0;
-        return (types.cards ? cardFiles : 0) + (types.tickets ? ticketCount : 0) + (types.stamps ? stampCount : 0);
+        return (types.covers ? coverCount : 0) + (types.cards ? cardFiles : 0) + (types.tickets ? ticketCount : 0) + (types.stamps ? stampCount : 0);
     };
     const refreshTotal = () => {
         borderless.disabled = running || !checks.cards.checked || picked.size === 0;
@@ -1801,6 +1883,7 @@ export function openExportDialog({ host, cards, owner = {}, yearSelections = {},
                 types,
                 cardIds: [...picked],
                 borderlessBack: borderless.checked,
+                cover,
                 cancelToken,
                 onProgress: ({ done, total, label }) => {
                     barFill.style.width = `${total ? Math.round((done / total) * 100) : 0}%`;
@@ -1877,4 +1960,4 @@ export function openExportDialog({ host, cards, owner = {}, yearSelections = {},
     return { close };
 }
 
-export const __debug = { SIZES, collectCss, orderForBook, planAssets, fetchDataUrl, steamImageAlternates };
+export const __debug = { SIZES, coverSelector, collectCss, orderForBook, planAssets, fetchDataUrl, steamImageAlternates };

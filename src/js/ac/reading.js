@@ -31,6 +31,14 @@ export const ALBUM_STYLES = Object.freeze([
     { id: 'velvet', name: '绿绒牌桌' },
 ]);
 
+/** 合上时的封面（bookcover.js） */
+export const COVER_DEFAULT = 'wall';
+export const COVER_STYLES = Object.freeze([
+    { id: 'wall', name: '海报墙' },
+    { id: 'foil', name: '烫金纹章' },
+]);
+const normalizeCover = (value) => (COVER_STYLES.some((item) => item.id === value) ? value : COVER_DEFAULT);
+
 const normalizeAlbum = (value) => (ALBUM_STYLES.some((item) => item.id === value) ? value : ALBUM_DEFAULT);
 
 const asBool = (value) => {
@@ -65,10 +73,11 @@ export function readReading() {
     const tree = asBool(saved.tree) ?? asBool(getThemeOption('年度之树', '关闭')) ?? false;
     const target = normalizeTarget(saved.target ?? getThemeOption('年度目标款数', TARGET_DEFAULT));
     const album = normalizeAlbum(saved.album ?? getThemeOption('册子风格', ALBUM_DEFAULT));
+    const cover = normalizeCover(saved.cover ?? getThemeOption('封面样式', COVER_DEFAULT));
     const introSound = asBool(saved.introSound) ?? asBool(getThemeOption('入册音效', '开启')) ?? true;
     const badgeLine = asBool(saved.badgeLine) ?? asBool(getThemeOption('徽章立体内线', '开启')) ?? true;
     const customCovers = asBool(saved.customCovers) ?? asBool(getThemeOption('使用库中自定义封面', '开启')) ?? true;
-    return { tabs, tree, target, album, introSound, badgeLine, customCovers };
+    return { tabs, tree, target, album, cover, introSound, badgeLine, customCovers };
 }
 
 /**
@@ -90,6 +99,7 @@ export function writeReading(patch) {
         tree: asBool(patch.tree) ?? current.tree,
         target: patch.target === undefined ? current.target : normalizeTarget(patch.target, current.target),
         album: patch.album === undefined ? current.album : normalizeAlbum(patch.album),
+        cover: patch.cover === undefined ? current.cover : normalizeCover(patch.cover),
         introSound: asBool(patch.introSound) ?? current.introSound,
         badgeLine: asBool(patch.badgeLine) ?? current.badgeLine,
         customCovers: asBool(patch.customCovers) ?? current.customCovers,
@@ -105,4 +115,15 @@ export function writeReading(patch) {
         /* 忽略 */
     }
     return next;
+}
+
+/** 导出封面用：现在的封面样式和册子风格 */
+export function exportCover(showStats = true, { cover, album } = readReading()) {
+    return {
+        style: cover,
+        album,
+        showStats,
+        styleName: COVER_STYLES.find((item) => item.id === cover)?.name ?? '',
+        albumName: ALBUM_STYLES.find((item) => item.id === album)?.name ?? '',
+    };
 }

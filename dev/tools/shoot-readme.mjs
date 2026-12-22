@@ -2,9 +2,10 @@
  * 重拍 README 用的截图和动图，写进 docs/images。
  *
  *   node tools/shoot-readme.mjs                 全部重拍
- *   node tools/shoot-readme.mjs albums months   只拍其中几组（albums / months / intro）
+ *   node tools/shoot-readme.mjs albums months   只拍其中几组（albums / pages / months / intro / sets）
  *
  *   albums  四款册子的同一个跨页（album-*.webp）
+ *   pages   一页一张 / 一页四张（cardpack-*.webp）
  *   months  月份足迹：点开一个月再收回（year-months.webp，动图）
  *   intro   入册动画四段：闪电、火焰、标准、厚重（intro-*.webp）
  *   sets    蓝紫徽章的成就卡（card-all-sets.webp）：本体和所有 DLC 成就集合都全成就
@@ -24,7 +25,7 @@ import { fileURLToPath } from 'node:url';
 const require = createRequire(import.meta.url);
 const { chromium } = require(process.env.AC_PLAYWRIGHT_MODULE ?? 'C:/Users/Kevin/.cache/codex-runtimes/codex-primary-runtime/dependencies/node/node_modules/playwright');
 const HERE = path.dirname(fileURLToPath(import.meta.url));
-const OUT = path.join(HERE, '..', '..', 'millennium', 'themes', 'AchievementCollection', 'docs', 'images');
+const OUT = process.env.AC_README_OUT ?? path.join(HERE, '..', '..', 'docs', 'images');
 const BASE = process.env.AC_PREVIEW_URL ?? 'http://127.0.0.1:4173';
 const FFMPEG = process.env.AC_FFMPEG ?? 'ffmpeg';
 const only = new Set(process.argv.slice(2));
@@ -41,7 +42,7 @@ const INTROS = [
     ['intro-heavy', 'heavy', null],
 ];
 
-const browser = await chromium.launch({ channel: 'msedge', headless: true });
+const browser = await chromium.launch({ channel: 'msedge', headless: true, args: ['--use-angle=d3d11', '--enable-gpu', '--ignore-gpu-blocklist'] });
 
 function ffmpeg(args) {
     execFileSync(FFMPEG, ['-v', 'error', '-y', ...args], { stdio: 'inherit' });
@@ -80,6 +81,23 @@ async function shootAlbums() {
         ffmpeg(['-i', png, '-vf', 'scale=900:-2:flags=lanczos', '-c:v', 'libwebp', '-quality', '86', file]);
         rmSync(png);
         console.log(`[album] ${album} · ${folios.join(' / ')} -> ${path.basename(file)}`);
+        await page.close();
+    }
+}
+
+/** 一页一张和一页四张各拍一个跨页 */
+async function shootPages() {
+    for (const [name, query] of [['cardpack-1up', 'at=15'], ['cardpack-4up', 'perPage=4&at=21']]) {
+        const page = await browser.newPage({ viewport: { width: 1280, height: 860 }, deviceScaleFactor: 2 });
+        await page.goto(`${BASE}/preview/cardpack.html?binding=sequential&owner=Player&years=1&tabs=1&fresh=1&${query}`, { waitUntil: 'load' });
+        await page.waitForSelector('.ac-card');
+        await page.mouse.move(2, 2);
+        await imagesSettled(page);
+        const png = path.join(tmpdir(), `ac-${name}.png`);
+        await page.screenshot({ path: png, clip: await bookBox(page) });
+        ffmpeg(['-i', png, '-vf', 'scale=1600:-2:flags=lanczos', '-c:v', 'libwebp', '-quality', '86', path.join(OUT, `${name}.webp`)]);
+        rmSync(png);
+        console.log(`[pages] ${name}`);
         await page.close();
     }
 }
@@ -229,6 +247,7 @@ mkdirSync(OUT, { recursive: true });
 try {
     if (want('sets')) await shootSetsCard();
     if (want('albums')) await shootAlbums();
+    if (want('pages')) await shootPages();
     if (want('months')) await shootMonthsClip();
     if (want('intro')) for (const [name, tier, style] of INTROS) await shootIntro(name, tier, style);
 } finally {

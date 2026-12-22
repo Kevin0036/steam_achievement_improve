@@ -1,0 +1,132 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>成就收藏册 1.3 · 封面 / 卡袋 / 入册</title>
+<!--
+  1.3 质感选型页。书册是同源 iframe 里的 cardpack.html，跑的全部是正式主题代码；
+  这里只改 <html> 上的 data-ac-* 款式开关，并调用 window.__book / __demoIntro 播放。
+  选择会写进地址栏，复制链接就能复现。PowerShell 里启动：
+  $env:AC_THEME_ROOT='.tmp/ac130-tactile'; node tools/preview-server.mjs 4190
+-->
+<style>
+    :root { color-scheme: dark; --ink: #ece8de; --dim: rgba(236,232,222,.56); --line: rgba(255,255,255,.1); --accent: #e0bd68; }
+    * { box-sizing: border-box; }
+    html, body { height: 100%; margin: 0; overflow: hidden; background: #0e0f12; color: var(--ink); }
+    body { display: flex; flex-direction: column; font: 13px/1.4 "Microsoft YaHei UI", "Microsoft YaHei", system-ui, sans-serif; }
+    header { flex: none; display: flex; flex-wrap: wrap; gap: 8px 18px; padding: 10px 14px; background: #16171b; border-bottom: 1px solid var(--line); }
+    .group { display: flex; align-items: center; gap: 4px; }
+    .group > b { margin-right: 5px; font-weight: 500; color: var(--dim); }
+    button { padding: 5px 10px; border: 1px solid var(--line); border-radius: 7px; background: rgba(255,255,255,.045); color: inherit; font: inherit; cursor: pointer; white-space: nowrap; }
+    button:hover { background: rgba(255,255,255,.1); }
+    button:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+    button[aria-pressed="true"] { border-color: var(--accent); background: var(--accent); color: #1a160e; }
+    .play { flex-basis: 100%; }
+    .play button { border-color: rgba(224,189,104,.45); }
+    iframe { flex: 1; width: 100%; border: 0; }
+</style>
+</head>
+<body>
+<header id="bar"></header>
+<iframe id="stage" title="成就收藏册预览"></iframe>
+<script type="module">
+const GROUPS = [
+    { key: 'coverArt', attr: 'acCover', label: '封面', options: [['wall', '海报墙'], ['foil', '烫金纹章']] },
+    { key: 'album', label: '册子', reload: true, options: [['grid', '方格'], ['dots', '手帐'], ['astral', '星图'], ['velvet', '牌桌']] },
+    { key: 'perPage', label: '每页', reload: true, options: [['1', '单卡'], ['4', '四卡']] },
+];
+const params = new URLSearchParams(location.search);
+const state = Object.fromEntries(GROUPS.map((g) => [g.key, g.options.some(([v]) => v === params.get(g.key)) ? params.get(g.key) : g.options[0][0]]));
+const bar = document.querySelector('#bar');
+const stage = document.querySelector('#stage');
+const inner = () => stage.contentWindow;
+const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+function load() {
+    stage.src = `cardpack.html?${new URLSearchParams({ binding: 'sequential', fresh: '1', introSound: '1', years: '1', tabs: '1', cover: '1', resume: '1', ...state })}`;
+}
+function sync() {
+    history.replaceState(null, '', `?${new URLSearchParams(state)}`);
+    for (const button of bar.querySelectorAll('[data-key]')) button.setAttribute('aria-pressed', String(state[button.dataset.key] === button.dataset.value));
+}
+function button(text, onClick) {
+    const node = document.createElement('button');
+    node.type = 'button';
+    node.textContent = text;
+    node.addEventListener('click', onClick);
+    return node;
+}
+function group(label, className = '') {
+    const node = document.createElement('div');
+    node.className = `group ${className}`;
+    const name = document.createElement('b');
+    name.textContent = label;
+    node.append(name);
+    bar.append(node);
+    return node;
+}
+
+/** 收起正在检视的卡，等书空下来 */
+async function settle() {
+    inner().document.querySelector('.ac-inspect__close')?.click();
+    for (let i = 0; i < 40 && inner().document.querySelector('.ac-inspect'); i += 1) await wait(50);
+}
+async function ensureOpen(at = null) {
+    await settle();
+    const book = inner().__book;
+    if (book.isClosed) await book.openCover();
+    if (at !== null) book.goTo(at);
+}
+const intro = (tier, style) => async () => {
+    await ensureOpen();
+    inner().__demoIntro(tier, style, null);
+};
+
+const play = group('播放', 'play');
+play.append(
+    button('看封面', async () => { await settle(); inner().__book.showCover(); }),
+    button('看封底', async () => { await settle(); inner().__book.showCover('back'); }),
+    button('翻开', () => ensureOpen()),
+    button('合上', async () => {
+        await settle();
+        const book = inner().__book;
+        if (book.isClosed) return;
+        book.goTo(0);
+        await wait(60);
+        book.closeCover();
+    }),
+    button('连翻 5 页', async () => {
+        await ensureOpen(0);
+        for (let i = 0; i < 5; i += 1) { await wait(i ? 820 : 150); inner().__book.turn(1); }
+    }),
+    button('抽出检视', async () => { await ensureOpen(14); await wait(200); const card = [...inner().document.querySelectorAll('.ac-card[tabindex="0"]')].find((node) => node.querySelector('.ac-cf')); card?.focus(); card?.dispatchEvent(new (inner().KeyboardEvent)('keydown', { key: 'Enter', bubbles: true, cancelable: true })); }),
+    button('火焰入册', intro('fast', 'fire')),
+    button('闪电入册', intro('fast', 'lightning')),
+    button('标准入册', intro('standard', null)),
+    button('厚重入册', intro('heavy', null)),
+    button('新手引导', async () => { await settle(); inner().__onboard(); }),
+    button('老用户更新提示', async () => { await settle(); inner().__news(); }),
+    button('导出印刷素材', async () => { await settle(); inner().__export.open(); }),
+);
+for (const spec of GROUPS) {
+    const box = group(spec.label);
+    for (const [value, text] of spec.options) {
+        const node = button(text, async () => {
+            state[spec.key] = value;
+            sync();
+            if (spec.reload) return load();
+            await settle();
+            inner().document.documentElement.dataset[spec.attr] = value;
+            if (spec.key === 'coverArt') inner().__book.showCover();
+        });
+        node.dataset.key = spec.key;
+        node.dataset.value = value;
+        box.append(node);
+    }
+}
+sync();
+load();
+</script>
+</body>
+</html>

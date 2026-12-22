@@ -22,7 +22,7 @@
 
 > **About language:** the plugin interface is currently in Simplified Chinese only. English support for the plugin itself is planned. The screenshots below show the Chinese interface.
 
-![The achievement card pack](docs/images/cardpack-1up.webp)
+![Finish a game, get its card, and it joins the album in your Steam library](docs/images/show-hero.en.webp)
 
 ## Installation
 
@@ -50,14 +50,32 @@ Download the latest version from [Releases](https://github.com/Kevin0036/steam_a
 
 Adds a 「成就卡包」 page to your Steam library that binds every 100%-completed game into an album you can flip left and right. Each card shows the game's cover, completion date, achievement count, rare achievements and playtime.
 
+- **Cover**: the album opens on its cover. Click it or scroll to open, and it flips back to the page you left.
 - **Turning pages**: scroll the mouse wheel, or click anywhere on the left or right page.
 - **Quick flip**: click or drag the bookmark to jump to the other end of the album. When you come back, it remembers where you were.
 - **Layout**: one large card per page, or four small cards per page.
 - **Binding**: 「顺序入册」 (In order) sorts cards from oldest to newest completion, so each new game goes at the end. 「最新优先」 (Newest first) puts new cards at the front.
 
-The first time you open it, a guided tour shines a spotlight on the pages, the bookmark and the buttons, explaining each step in one sentence. You can try the hands-on steps right away. To see it again later, click 「查看引导」 (View guide) in the settings.
+The first time you open it, a hands-on guide takes you from the front cover to the back: a pointer shows each move on the album, and you earn a stamp for doing it yourself. To see it again later, click 「查看引导」 (View guide) in the settings.
 
 ![Four cards per page](docs/images/cardpack-4up.webp)
+
+### Front and back covers
+
+![Front and back covers](docs/images/show-covers.en.webp)
+
+There are two cover styles, switchable in the settings:
+
+- **Poster wall** (海报墙): a wall built from the covers of your completed games.
+- **Gilded crest** (烫金纹章): each of the four albums has its own crest.
+
+Turn past the last page to reach the back cover. It lists your total cards, gold and silver trophies and playtime, along with your first and latest cards.
+
+### Clear sleeves and card inspection
+
+![Clear sleeves and a card pulled out](docs/images/show-inspect.en.webp)
+
+Cards sit behind a clear film with a thumb notch on the side. Press and hold the left mouse button on a card and drag it out: drag to turn it, press F to flip it, and press Esc to put it back.
 
 ### Achievement sets
 
@@ -128,13 +146,13 @@ A column of year tabs also runs along the fore-edge of the album; click one to j
 
 ### New cards
 
-After you complete a game, the next time you open the card pack you see its card drop into a reserved slot. The animation depends on how long you played:
+After you complete a game, the next time you open the card pack you see its card move into a reserved slot. The animation depends on how long you played:
 
-- **Under 15 hours**: the card slots straight in. Two animations, lightning and fire, take turns.
-- **15–50 hours** (and games whose playtime cannot be read): the card rises from the middle of the page, flips over and drops into its slot.
+- **Under 15 hours**: the quickest entrance. Lightning and fire take turns.
+- **15–50 hours** (and games whose playtime cannot be read): the card rises from the middle of the page, flips over and slides into its sleeve from the side.
 - **Over 50 hours**: the page dims, the card is slowly lifted, held up for a moment and then set down.
 
-There is a soft sound when the card lands; turn off 「入册音效」 (Card sound) in the settings if you prefer silence. If you leave halfway or close Steam, nothing is missed: the animation plays again the next time you open the card pack.
+Each tier has its own soft sound; turn off 「入册音效」 (Card sound) in the settings if you prefer silence. If you leave halfway or close Steam, nothing is missed: the animation plays again the next time you open the card pack.
 
 <table>
   <tr>
@@ -142,15 +160,15 @@ There is a soft sound when the card lands; turn off 「入册音效」 (Card sou
     <td width="50%"><img src="docs/images/intro-fire.webp" alt="Quick completion: fire"></td>
   </tr>
   <tr>
-    <td align="center"><b>Lightning</b><br>Under 15 hours; a current runs along the card's frame</td>
-    <td align="center"><b>Fire</b><br>Under 15 hours; a trail of fire burns into place, then the card slots in</td>
+    <td align="center"><b>Lightning</b><br>Under 15 hours; one strike, then a current runs along the frame</td>
+    <td align="center"><b>Fire</b><br>Under 15 hours; fire burns up from the bottom of the slot and reveals the card</td>
   </tr>
   <tr>
     <td width="50%"><img src="docs/images/intro-standard.webp" alt="Standard"></td>
     <td width="50%"><img src="docs/images/intro-heavy.webp" alt="Heavy"></td>
   </tr>
   <tr>
-    <td align="center"><b>Standard</b><br>15–50 hours; rise, flip, drop into the slot</td>
+    <td align="center"><b>Standard</b><br>15–50 hours; rise, flip, slide in from the side</td>
     <td align="center"><b>Heavy</b><br>Over 50 hours; lifted, admired, then set down</td>
   </tr>
 </table>
@@ -181,13 +199,21 @@ Extends the album's visual style to everyday achievement views across the Steam 
 
 - **Bottom-bar pixel pets**. An orange crab, a purple cat and a white dragon live above the Library download bar. Click to play, press and hold to pet, right-click to feed or drag one onto a friend to stack them. They sleep on Store and Profile pages. You can turn them off in Settings.
 
+![Bottom-bar pixel pets](docs/images/pixel-pets.webp)
+
 ### Steam Replay
 
 In the Steam client, open Steam Replay 2026 to see the album's base game and DLC badges. Click 「一键截图并复制」 to expand the completed sets and copy a single PNG with their covers, badges, names and dates. If clipboard access fails, the plugin attempts to download the image.
 
+![Steam Replay image](docs/images/steam-replay.webp)
+
 ### Print-ready export
 
-Exports achievement cards (front, back and foil layer), Favorites ticket stubs and badge stamps as 300 DPI print files with 3 mm bleed, ready to send to a printer. Find it under 「设置」 (Settings) → 「印刷素材」 (Print assets) in the top-right corner of the album.
+![Covers and foil layer](docs/images/show-print.en.webp)
+
+Exports the front and back covers, achievement cards (front, back and foil layer), Favorites ticket stubs and badge stamps as 300 DPI print files with 3 mm bleed, ready to send to a printer. Find it under 「设置」 (Settings) → 「印刷素材」 (Print assets) in the top-right corner of the album.
+
+The covers follow your current album and cover style, and measure 165 × 210 mm after trimming. The gilded crest also comes with a separate transparent foil layer.
 
 You don't have to export every card: click 「选择」 (Select) next to 「成就卡片」 (Achievement cards) to pick cards by year or by searching for a game name. File numbers still follow the numbering in the album.
 
@@ -202,10 +228,11 @@ Adjust these under 「设置」 in the top-right corner of the album, or in the 
 | 单页卡片数量 (Cards per page) | 1 | One or four cards per page. |
 | 装订方式 (Binding) | 顺序入册 (In order) | In order, or newest first. |
 | 册子风格 (Album style) | 方格黑卡 (Black grid card) | Black grid card, dotted journal, lunar star chart or green felt table. |
-| 扉页统计 (Title page stats) | On | Totals of cards and gold and silver trophies under the avatar on the title page. |
+| 封面样式 (Cover style) | 海报墙 (Poster wall) | Poster wall or gilded crest. |
+| 扉页统计 (Title page stats) | On | Totals such as cards and trophies on the title page and back cover. |
 | 年份特殊页 (Year pages) | On | Group cards by completion year and add four pages at the start of each year. |
 | 书口年份索引 (Year tabs) | On | Year tabs on the fore-edge; click one to jump to that year. Requires year pages. |
-| 入册音效 (Card sound) | On | A soft sound when a new card drops into its slot. |
+| 入册音效 (Card sound) | On | Soft sounds that follow the new-card animation. |
 | 徽章立体内线 (Badge inner bevel) | On | Subtle bevel line inside the star badge; turn off for a flatter fill. |
 | 读取完成日期 (Read completion dates) | On | When off, completion dates are not filled in for each card, and the card pack opens faster. |
 | 底部栏像素桌宠 (Bottom-bar pixel pets) | On | Three interactive pixel pets on the Library download bar. |

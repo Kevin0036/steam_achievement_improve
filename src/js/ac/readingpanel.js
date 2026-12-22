@@ -6,7 +6,7 @@
  */
 
 import { getThemeOption } from './env.js';
-import { ALBUM_STYLES, readReading, TARGET_MAX, TARGET_MIN, TARGET_STEP, TREE_FEATURE, writeReading } from './reading.js';
+import { ALBUM_STYLES, COVER_STYLES, readReading, TARGET_MAX, TARGET_MIN, TARGET_STEP, TREE_FEATURE, writeReading } from './reading.js';
 import { copyText } from './clipboard.js';
 import { openAccountsDialog } from './accountsui.js';
 import { openHiddenCardsDialog } from './hiddencards.js';
@@ -104,29 +104,36 @@ export function openReadingSettings(host, { onClose = null, diagnostics = null, 
         ),
     );
 
+    /** 几个样式里挑一个：一排小按钮，点了立刻写入 */
+    const chipRow = (label, desc, options, current, attr, onPick) => {
+        const chips = el(doc, 'div', 'ac-set__chips', { attrs: { role: 'group', 'aria-label': label } });
+        for (const item of options) {
+            const chip = el(doc, 'button', 'ac-set__chip', {
+                text: item.name,
+                attrs: { type: 'button', [attr]: item.id, 'aria-pressed': String(item.id === current) },
+            });
+            chip.addEventListener('click', () => {
+                onPick(item.id);
+                for (const other of chips.children) {
+                    other.setAttribute('aria-pressed', String(other === chip));
+                }
+            });
+            chips.append(chip);
+        }
+        const node = el(doc, 'div', 'ac-set__row ac-set__row--stack');
+        const text = el(doc, 'div', 'ac-set__text');
+        text.append(
+            el(doc, 'div', 'ac-set__label', { text: label }),
+            el(doc, 'p', 'ac-set__hint', { text: desc }),
+        );
+        node.append(text, chips);
+        return node;
+    };
     // 册子风格：换款只改宿主的 data-album，不用重建册子
-    const chips = el(doc, 'div', 'ac-set__chips', { attrs: { role: 'group', 'aria-label': STR.reading.albumLabel } });
-    for (const item of ALBUM_STYLES) {
-        const chip = el(doc, 'button', 'ac-set__chip', {
-            text: item.name,
-            attrs: { type: 'button', 'data-album-id': item.id, 'aria-pressed': String(item.id === prefs.album) },
-        });
-        chip.addEventListener('click', () => {
-            writeReading({ album: item.id });
-            for (const other of chips.children) {
-                other.setAttribute('aria-pressed', String(other === chip));
-            }
-        });
-        chips.append(chip);
-    }
-    const albumRow = el(doc, 'div', 'ac-set__row ac-set__row--stack');
-    const albumText = el(doc, 'div', 'ac-set__text');
-    albumText.append(
-        el(doc, 'div', 'ac-set__label', { text: STR.reading.albumLabel }),
-        el(doc, 'p', 'ac-set__hint', { text: STR.reading.albumDesc }),
+    rows.append(
+        chipRow(STR.reading.albumLabel, STR.reading.albumDesc, ALBUM_STYLES, prefs.album, 'data-album-id', (album) => writeReading({ album })),
+        chipRow(STR.reading.coverLabel, STR.reading.coverDesc, COVER_STYLES, prefs.cover, 'data-cover-id', (cover) => writeReading({ cover })),
     );
-    albumRow.append(albumText, chips);
-    rows.append(albumRow);
 
     if (TREE_FEATURE) {
         const hint = el(doc, 'p', 'ac-set__notice');

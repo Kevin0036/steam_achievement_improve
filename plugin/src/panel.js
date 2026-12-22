@@ -11,7 +11,7 @@ import { clearAllManualEntries, getDiagnostics } from '../../src/js/ac/store.js'
 import { openAccountsDialog } from '../../src/js/ac/accountsui.js';
 import { openHiddenCardsDialog } from '../../src/js/ac/hiddencards.js';
 import { copyText } from '../../src/js/ac/clipboard.js';
-import { ALBUM_STYLES, TREE_FEATURE } from '../../src/js/ac/reading.js';
+import { ALBUM_STYLES, COVER_STYLES, TREE_FEATURE } from '../../src/js/ac/reading.js';
 import { OPTIONS, readOptions, writeOptions, resetOptions } from './settings.js';
 import { openReleasesPage } from './release.js';
 import { checkNow } from './update.js';
@@ -379,6 +379,20 @@ function buildPanelComponent(React) {
                         ),
                         row(
                             React,
+                            '封面样式',
+                            '合上册子时看到的封面。海报墙用你全成就的游戏封面拼成；烫金纹章跟着册子风格换图案。',
+                            select(
+                                React,
+                                options[OPTIONS.cover],
+                                COVER_STYLES.map((item) => [item.id, item.name]),
+                                (value) => patch(OPTIONS.cover, value),
+                                themeActive,
+                            ),
+                            null,
+                            'ac-plugin-row--select',
+                        ),
+                        row(
+                            React,
                             '扉页统计',
                             '扉页头像下方的收藏卡 / 金杯 / 银杯合计。',
                             toggle(
@@ -481,7 +495,7 @@ function buildPanelComponent(React) {
                         row(
                             React,
                             '入册音效',
-                            '新卡落进卡槽时的轻声提示。',
+                            '新卡入册时，跟着动画走的轻声音效。',
                             toggle(
                                 React,
                                 '入册音效',
@@ -641,7 +655,7 @@ function buildPanelComponent(React) {
                         row(
                             React,
                             '新手引导',
-                            '跟着聚光灯重新认一遍翻页、书签、封面取景、月份足迹这些操作。',
+                            '跟着示范把册子从封面玩到封底，最后有一张小抄。',
                             h(
                                 'button',
                                 { type: 'button', className: 'ac-plugin-btn is-ghost', onClick: requestOnboarding },

@@ -30,10 +30,10 @@
     ?face=tree            配合 ?atYear 与 ?tree=1，翻到年度之树
     ?fresh=1              忽略本地保存的年份槽位，用预览默认选择
     ?empty=1              年份槽位全部留空（模拟主题里第一次开启）
-    ?onboard=1            显示第一次进入的新手引导（聚光灯式，会摆上和正式页面一样的工具条）
+    ?onboard=1            显示第一次进入的新手引导（跟着做的六步，会摆上和正式页面一样的工具条）
     ?updateDemo=1         用模拟后端演示新版本提醒和更新弹窗
     ?settings=1           打开阅读设置面板（书口索引 / 年度之树 / 目标滑块）
-    ?notice=1             显示 1.1.6 年度之树尝鲜提示
+    ?notice=1             显示 1.3 的更新提示
     ?skipYear=2023        模拟这一年没有全成就游戏（检查断档年份的书口标签）
     ?album=velvet         册子风格：dots / astral / velvet
     ?readOnly=1           只读册（和借阅时一样，不能换徽章和封面）
@@ -106,9 +106,9 @@
 import { CARDS, OWNER } from './fixtures.js';
 import { createBook } from '/theme/src/js/ac/book.js';
 import { buildExportZip, openExportDialog } from '/theme/src/js/ac/export.js';
-import { showOnboarding, showTreeNotice } from '/theme/src/js/ac/onboarding.js';
+import { showOnboarding, showWhatsNew } from '/theme/src/js/ac/onboarding.js';
 import { openReadingSettings } from '/theme/src/js/ac/readingpanel.js';
-import { applyBadgeLine } from '/theme/src/js/ac/reading.js';
+import { applyBadgeLine, exportCover } from '/theme/src/js/ac/reading.js';
 import { showBorrowError } from '/theme/src/js/ac/borrowerror.js';
 import { setOptionProvider } from '/theme/src/js/ac/env.js';
 import { createTreePage } from '/theme/src/js/ac/treepage.js';
@@ -143,6 +143,8 @@ function embeddedBy(page) {
         }
     }
 }
+// ?coverArt=wall|foil 选封面样式，写在 <html> 上
+if (params.get('coverArt')) document.documentElement.dataset.acCover = params.get('coverArt');
 window.__setFilm(params.get('film') ?? (embeddedBy('tactile-round1.html') ? 'off' : null));
 window.__setOrigin(params.get('origin'));
 
@@ -290,6 +292,9 @@ const book = createBook(host, {
     yearSelections,
     readOnly: params.get('readOnly') === '1',
     // 预览专用：?pet=1 假装装了桌宠插件。正式版由桌宠插件提供素材地址和今日情报。
+    // 预览专用：?cover=1 打开时停在合上的封面
+    startClosed: params.get('cover') === '1',
+    coverStyle: () => document.documentElement.dataset.acCover ?? 'wall',
     petHouse:
         params.get('pet') === '1'
             ? {
@@ -320,6 +325,7 @@ const book = createBook(host, {
         }
     },
 });
+window.__book = book;
 if (fresh.length > 0) setTimeout(() => book.introduce(ALL, fresh), 700);
 
 // 预览专用：徽章翻新（DLC 成就集合也打通了：蓝徽章 → 蓝紫徽章）。
@@ -413,7 +419,7 @@ function openOnboarding() {
 window.__onboard = openOnboarding;
 if (params.get('onboard') === '1') setTimeout(() => openOnboarding(), 900);
 
-// 预览专用：?settings=1 打开阅读设置面板；?notice=1 显示 1.1.6 年度之树尝鲜提示
+// 预览专用：?settings=1 打开阅读设置面板；?notice=1 显示 1.3 的更新提示
 // （正式页面里两者都由 page.js 按本地状态自动触发，这里只是手动打开方便检查样式）
 let readingPanel = null;
 function openReading() {
@@ -428,21 +434,18 @@ function openReading() {
     });
     return readingPanel;
 }
-let treeNotice = null;
-function openTreeNotice() {
-    treeNotice?.destroy();
-    treeNotice = showTreeNotice(host, {
-        onOpenSettings: openReading,
-        onClose: () => { treeNotice = null; },
-    });
-    return treeNotice;
+let news = null;
+function openNews() {
+    news?.destroy();
+    news = showWhatsNew(host, { cards: book.cards, owner, cover: previewCover(), onTour: openOnboarding, onClose: () => { news = null; } });
+    return news;
 }
 window.__reading = openReading;
-window.__notice = openTreeNotice;
+window.__news = openNews;
 if (params.get('settings') === '1') setTimeout(() => openReading(), 700);
 // 右上角的工具条一直挂着（和正式页面一样），?toolbar=0 可以去掉，方便截图
 if (params.get('toolbar') !== '0') mountToolbars();
-if (params.get('notice') === '1') setTimeout(() => openTreeNotice(), 900);
+if (params.get('notice') === '1') setTimeout(() => openNews(), 900);
 
 // 预览专用：?at=12 直接摊开到第 12 张（不做动画）
 const at = Number(params.get('at'));
@@ -603,6 +606,7 @@ window.__treeSlider = treeTool;
 // 预览专用：模拟插件设置面板里的导出入口（弹窗挂到窗口顶层）
 let exportDialog = null;
 let exportHost = null;
+const previewCover = () => exportCover(showStats, { cover: document.documentElement.dataset.acCover ?? 'wall', album: host.dataset.album ?? 'grid' });
 function openExport() {
     if (exportDialog) return exportDialog;
     exportHost = document.createElement('div');
@@ -615,6 +619,7 @@ function openExport() {
         yearSelections: book.yearSelections,
         binding,
         yearPages,
+        cover: previewCover(),
         onClose: () => {
             exportDialog = null;
             exportHost?.remove();
@@ -648,6 +653,7 @@ window.__exportBuild = (options = {}) =>
         types: options.types ?? { cards: true, tickets: true, stamps: true },
         cardIds: options.cardIds ?? null,
         borderlessBack: options.borderlessBack ?? false,
+        cover: options.cover ?? previewCover(),
         onProgress: options.onProgress ?? null,
     });
 window.__exportTest = async (options = {}) => {
