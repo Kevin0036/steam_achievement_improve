@@ -21,6 +21,8 @@ import { getReact, getReactDom, getThemeOption, isPluginMode, ensureNodeStyles }
 import * as store from './store.js';
 import * as cache from './cache.js';
 import { createBook } from './book.js';
+import { formatCardDate, formatHours } from './cardview.js';
+import { changesWithClearTime, needsClearTime, withClearTime } from './cleartime.js';
 import { openBorrowRoom } from './borrowroom.js';
 import { borrowErrorSummary, showBorrowError } from './borrowerror.js';
 import { openExportDialog } from './export.js';
@@ -125,6 +127,19 @@ const currentTitleStats = () => String(getThemeOption('扉页统计', '开启'))
 /** 主题设置「年份特殊页」：默认关闭，只有明确开启才插入年份页 */
 const currentYearPages = () => String(getThemeOption('年份特殊页', '关闭')) === '开启';
 
+/** 只记最近一次：参数还是同一个对象就直接给上次的结果 */
+function memoLast(fn) {
+    let input;
+    let output;
+    return (value) => {
+        if (value !== input || output === undefined) {
+            input = value;
+            output = fn(value);
+        }
+        return output;
+    };
+}
+
 /* ── 手动补完成日期 ─────────────────────────────────────────────────────── */
 
 const pad2 = (n) => String(n).padStart(2, '0');
@@ -162,11 +177,20 @@ function minutesFromHours(value) {
     return Math.max(1, Math.round(hours * 60));
 }
 
-/** 弹窗里的一行：游戏名 + 日期输入 + 时长输入 + 清除 */
-function DateRow({ card, today, onSaveDate, onSaveTime, onClearTime, onClear, onRemove }) {
+/**
+ * 弹窗里的一行：游戏名 + 日期输入 + 时长输入 + 清除。
+ * 时长这一格平时补 Steam 没给的游玩时长；卡面选了全成就时长、Steam 又有总时长时，补的是全成就时长。
+ */
+function DateRow({ card, today, clearHours, onSaveDate, onSaveTime, onClearTime, onSaveClear, onClearClear, onClear, onRemove }) {
     const React = getReact();
     const manualDate = card.completedAtSource === 'manual' ? card.completedAt : null;
-    const manualTime = card.playtimeSource === 'manual' ? card.playtimeMin : null;
+    const fillsClear = clearHours && card.playtimeSource !== 'manual' && card.playtimeMin > 0;
+    const manualTime = fillsClear
+        ? (card.clearSource === 'manual' ? card.clearMin : null)
+        : (card.playtimeSource === 'manual' ? card.playtimeMin : null);
+    const saveTime = fillsClear ? onSaveClear : onSaveTime;
+    const clearTime = fillsClear ? onClearClear : onClearTime;
+    const timeLabel = fillsClear ? STR.page.manualClearInput(card.name ?? `App ${card.appid}`) : STR.page.manualTimesInput(card.name ?? `App ${card.appid}`);
     const [dateDraft, setDateDraft] = React.useState(() => (manualDate ? isoDay(manualDate) : ''));
     const [timeDraft, setTimeDraft] = React.useState(() => hoursText(manualTime));
     const [confirmRemove, setConfirmRemove] = React.useState(false);
@@ -193,11 +217,11 @@ function DateRow({ card, today, onSaveDate, onSaveTime, onClearTime, onClear, on
         const value = event.target.value;
         setTimeDraft(value);
         if (value.trim() === '') {
-            if (manualTime != null) onClearTime(card.appid);
+            if (manualTime != null) clearTime(card.appid);
             return;
         }
         const minutes = minutesFromHours(value);
-        if (minutes != null) onSaveTime(card.appid, minutes);
+        if (minutes != null) saveTime(card.appid, minutes);
     };
 
     // 只输了不合法的内容就离开：退回当前的真实值
@@ -236,7 +260,11 @@ function DateRow({ card, today, onSaveDate, onSaveTime, onClearTime, onClear, on
             'div',
             { className: 'ac-date-row__game' },
             React.createElement('span', { className: 'ac-date-row__name' }, name),
-            React.createElement('span', { className: 'ac-date-row__meta' }, `#${card.appid}`),
+            React.createElement(
+                'span',
+                { className: 'ac-date-row__meta' },
+                fillsClear ? STR.page.manualClearMeta(formatHours(Math.min(card.clearMax ?? Infinity, card.playtimeMin))) : `#${card.appid}`,
+            ),
             isExtra
                 ? React.createElement('span', { className: 'ac-date-row__tag ac-date-row__tag--extra' }, STR.page.extraTag)
                 : null,
@@ -257,15 +285,18 @@ function DateRow({ card, today, onSaveDate, onSaveTime, onClearTime, onClear, on
                   )
                 : null,
         ),
-        React.createElement('input', {
-            type: 'date',
-            className: 'ac-date-row__input',
-            value: dateDraft,
-            max: today,
-            'aria-label': STR.page.manualDatesInput(name),
-            title: STR.page.manualDatesInput(name),
-            onChange: onDateChange,
-        }),
+        // 只缺全成就时长、日期早就有的卡：日期直接写出来，别留个空框让人以为没取到
+        fillsClear && card.completedAt != null && manualDate == null
+            ? React.createElement('span', { className: 'ac-date-row__input ac-date-row__known' }, formatCardDate(card.completedAt))
+            : React.createElement('input', {
+                  type: 'date',
+                  className: 'ac-date-row__input',
+                  value: dateDraft,
+                  max: today,
+                  'aria-label': STR.page.manualDatesInput(name),
+                  title: STR.page.manualDatesInput(name),
+                  onChange: onDateChange,
+              }),
         React.createElement('input', {
             type: 'number',
             className: 'ac-date-row__input ac-date-row__input--hours',
@@ -274,8 +305,8 @@ function DateRow({ card, today, onSaveDate, onSaveTime, onClearTime, onClear, on
             step: '0.1',
             inputMode: 'decimal',
             placeholder: STR.page.manualTimesPlaceholder,
-            'aria-label': STR.page.manualTimesInput(name),
-            title: STR.page.manualTimesInput(name),
+            'aria-label': timeLabel,
+            title: timeLabel,
             onChange: onTimeChange,
             onBlur: onTimeBlur,
         }),
@@ -297,11 +328,14 @@ function DateModal({
     cards,
     running,
     today,
+    clearHours,
     extraScan,
     autoScan,
     onSaveDate,
     onSaveTime,
     onClearTime,
+    onSaveClear,
+    onClearClear,
     onClear,
     onRemoveExtra,
     onScan,
@@ -399,7 +433,7 @@ function DateModal({
             React.createElement(
                 'p',
                 { className: 'ac-date-modal__desc' },
-                autoScan ? STR.page.extraDesc : STR.page.manualDatesDesc,
+                autoScan ? STR.page.extraDesc : clearHours && rows.some(needsClearTime) ? STR.page.manualClearDesc : STR.page.manualDatesDesc,
             ),
             running ? React.createElement('p', { className: 'ac-date-modal__hint' }, STR.page.manualDatesRunning) : null,
             autoScan
@@ -448,7 +482,7 @@ function DateModal({
                           { className: 'ac-date-modal__columns', 'aria-hidden': 'true' },
                           React.createElement('span', null, '游戏'),
                           React.createElement('span', null, '完成日期'),
-                          React.createElement('span', null, STR.page.manualTimesPlaceholder),
+                          React.createElement('span', null, clearHours ? STR.page.manualClearColumn : STR.page.manualTimesPlaceholder),
                           React.createElement('span', null),
                       ),
                       React.createElement(
@@ -459,9 +493,12 @@ function DateModal({
                                   key: card.appid,
                                   card,
                                   today,
+                                  clearHours,
                                   onSaveDate,
                                   onSaveTime,
                                   onClearTime,
+                                  onSaveClear,
+                                  onClearClear,
                                   onClear,
                                   onRemove: onRemoveExtra,
                               }),
@@ -514,6 +551,11 @@ export function Page({ onClose } = {}) {
     const shownRef = React.useRef(null);
     const appliedRef = React.useRef(null);
     const appliedCardsRef = React.useRef(new Map());
+    /** 换成全成就时长的卡片 / 翻新数字：源数组没变就返回同一个数组，不触发重装 */
+    const clearCardsRef = React.useRef(null);
+    if (!clearCardsRef.current) clearCardsRef.current = memoLast((cards) => cards.map(withClearTime));
+    const clearChangesRef = React.useRef(null);
+    if (!clearChangesRef.current) clearChangesRef.current = memoLast(changesWithClearTime);
     const stateRef = React.useRef(state);
     stateRef.current = state;
     const builtRef = React.useRef({
@@ -648,9 +690,12 @@ export function Page({ onClose } = {}) {
         const reading = readReading();
         const customCovers = reading.customCovers !== false;
         const hiddenSet = new Set(state.hiddenAppids ?? []);
+        const clearHours = reading.hours === 'clear';
+        // 卡面时长选了全成就时长：在这里统一换掉，封面合计、年份页、导出都跟着变
+        const sourceCards = clearHours ? clearCardsRef.current(state.cards) : state.cards;
         let visibleCards = hiddenSet.size > 0
-            ? state.cards.filter((card) => !hiddenSet.has(card.appid))
-            : state.cards;
+            ? sourceCards.filter((card) => !hiddenSet.has(card.appid))
+            : sourceCards;
         if (!customCovers) {
             visibleCards = visibleCards.map(stripCustomArt);
         }
@@ -690,6 +735,7 @@ export function Page({ onClose } = {}) {
                 manualRevision: 0,
             };
         };
+        const upgradesShown = clearHours ? clearChangesRef.current(state.upgrade?.changes ?? NO_UPGRADES) : state.upgrade?.changes ?? NO_UPGRADES;
 
         if (phase !== 'ready') {
             destroyBook();
@@ -733,7 +779,8 @@ export function Page({ onClose } = {}) {
                 builtRef.current.yearTree !== yearTree ||
                 builtRef.current.yearIndex !== yearIndex ||
                 builtRef.current.yearTarget !== yearTarget ||
-                builtRef.current.customCovers !== customCovers)
+                builtRef.current.customCovers !== customCovers ||
+                builtRef.current.clearHours !== clearHours)
         ) {
             // 昵称/头像晚到了，或单页数量 / 装订方式 / 扉页统计 / 年份页 / 阅读设置改了：整册重画一次
             destroyBook();
@@ -745,7 +792,7 @@ export function Page({ onClose } = {}) {
             ? rawPendingIds.filter((id) => !hiddenSet.has(id))
             : rawPendingIds;
         // 等着翻新的卡先按翻新前的样子摆（蓝徽章、只算本体的杯数），蓝紫徽章留给动画揭晓
-        const rawUpgrades = upgradeRef.current ? null : (state.upgrade?.changes ?? NO_UPGRADES);
+        const rawUpgrades = upgradeRef.current ? null : upgradesShown;
         const upgrades = rawUpgrades && hiddenSet.size > 0
             ? rawUpgrades.filter((change) => !hiddenSet.has(change.appid))
             : rawUpgrades;
@@ -812,6 +859,7 @@ export function Page({ onClose } = {}) {
                 yearIndex,
                 yearTarget,
                 customCovers,
+                clearHours,
                 yearSig: yearPages ? createYearSnapshot(shown, yearKeyOf) : null,
                 yearCards: shown,
                 manualRevision: state.manualRevision,
@@ -880,7 +928,7 @@ export function Page({ onClose } = {}) {
         }
 
         // DLC 成就集合也打通了：入册动画播完（或者本来就没有新卡）、客户端数据到了，再播徽章翻新
-        const rawChanges = state.upgrade?.changes ?? NO_UPGRADES;
+        const rawChanges = upgradesShown;
         const changes = hiddenSet.size > 0
             ? rawChanges.filter((change) => !hiddenSet.has(change.appid))
             : rawChanges;
@@ -971,6 +1019,7 @@ export function Page({ onClose } = {}) {
                 setDateAutoScan(true);
                 setDateOpen(true);
             },
+            onInfo: () => openInfoRef.current(),
         });
         return () => panel.destroy();
     }, [settingsOpen, state.phase]);
@@ -990,22 +1039,28 @@ export function Page({ onClose } = {}) {
 
     const pluginMode = isPluginMode();
 
-    // 补日期入口只在「取不到日期 / 时长、现在仍然空着」的卡存在时出现；
-    // 弹窗里同时列出手动填过的卡，方便就地修改。
+    // 顶栏的补日期入口只在「取不到日期 / 时长、现在仍然空着」的卡存在、而且还没看过时出现；
+    // 看过一次就收起，以后从设置里进。推不出全成就时长不算缺资料：卡面已经写成「≤」，不催着填。
+    // 弹窗里同时列出推不出的和手动填过的卡，方便就地修改。
     // 库外收录的卡始终列出：日期和时长都填好后还能在这里移除。
     const unavailable = state.dates.unavailable ?? new Set();
+    const clearHours = readReading().hours === 'clear';
     const { needInfo, infoCards } = React.useMemo(() => {
         const needInfo = [], infoCards = [];
+        const seen = cache.readInfoSeen();
         for (const card of state.cards) {
             // 别的账号的卡是只读快照，补日期 / 时长只针对当前账号自己的卡
             if (card.source === 'external') continue;
             const missingDate = card.completedAt == null && unavailable.has(card.appid);
             // Steam 记的 0 分钟和没有时长一样：卡面上不显示时长，也要能手动补
             const missingTime = !(card.playtimeMin > 0);
-            if (missingDate || missingTime) needInfo.push(card);
+            const missingClear = clearHours && needsClearTime(card);
+            if ((missingDate || missingTime) && !seen.has(card.appid)) needInfo.push(card);
             if (
                 missingDate
                 || missingTime
+                || missingClear
+                || (clearHours && card.clearSource === 'manual')
                 || card.completedAtSource === 'manual'
                 || card.playtimeSource === 'manual'
                 || card.source === 'manual-extra'
@@ -1014,7 +1069,20 @@ export function Page({ onClose } = {}) {
             }
         }
         return { needInfo, infoCards };
-    }, [state.cards, unavailable]);
+    }, [state.cards, unavailable, clearHours, dateOpen]);
+    const openInfoDialog = () => {
+        if (needInfo.length > 0) cache.writeInfoSeen([...cache.readInfoSeen(), ...needInfo.map((card) => card.appid)]);
+        setDateAutoScan(false);
+        setDateOpen(true);
+    };
+    const openInfoRef = React.useRef(openInfoDialog);
+    openInfoRef.current = openInfoDialog;
+
+    // 卡面选了全成就时长、又有推不出来的卡：等册子安静下来，用年度回顾再推一次
+    const quiet = state.phase === 'ready' && !state.syncing && !state.dates.running;
+    React.useEffect(() => {
+        if (clearHours && quiet) store.refineClearTimes();
+    }, [clearHours, quiet]);
     const today = isoDay(Math.floor(Date.now() / 1000));
 
     React.useEffect(() => {
@@ -1052,8 +1120,18 @@ export function Page({ onClose } = {}) {
             setDateAutoScan(true);
             setDateOpen(true);
         };
+        // 设置面板里的「补日期 / 时长」
+        const onInfo = (event) => {
+            if (stateRef.current.phase !== 'ready') return;
+            event.detail?.onOpen?.();
+            openInfoRef.current();
+        };
         window.addEventListener('ac:extra-open', onExtra);
-        return () => window.removeEventListener('ac:extra-open', onExtra);
+        window.addEventListener('ac:info-open', onInfo);
+        return () => {
+            window.removeEventListener('ac:extra-open', onExtra);
+            window.removeEventListener('ac:info-open', onInfo);
+        };
     }, []);
 
     // 导出弹窗挂到窗口顶层：设置面板可能是模态或快速访问，挂在卡册内部会被它挡住
@@ -1210,10 +1288,7 @@ export function Page({ onClose } = {}) {
                           className: 'ac-date-open',
                           title: STR.page.manualDatesTitle,
                           'aria-label': STR.page.manualDatesTitle,
-                          onClick: () => {
-                              setDateAutoScan(false);
-                              setDateOpen(true);
-                          },
+                          onClick: openInfoDialog,
                       },
                       STR.page.manualDatesButton,
                   )
@@ -1251,11 +1326,14 @@ export function Page({ onClose } = {}) {
                   cards: infoCards,
                   running: state.dates.running,
                   today,
+                  clearHours,
                   extraScan: state.extraScan,
                   autoScan: dateAutoScan,
                   onSaveDate: (appid, seconds) => store.setManualDate(appid, seconds),
                   onSaveTime: (appid, minutes) => store.setManualTime(appid, minutes),
                   onClearTime: (appid) => store.clearManualTime(appid),
+                  onSaveClear: (appid, minutes) => store.setManualClear(appid, minutes),
+                  onClearClear: (appid) => store.clearManualClear(appid),
                   onClear: (appid) => store.clearManualEntry(appid),
                   onRemoveExtra: (appid) => store.removeExtraGame(appid),
                   onScan: () => store.scanOutsideGames(),

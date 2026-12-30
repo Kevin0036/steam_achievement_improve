@@ -544,6 +544,16 @@
     width: 104px;
 }
 
+/* 已经有的完成日期：只读的字，宽度和输入框一样，各行才对得齐 */
+.ac-date-row__known {
+    display: flex;
+    align-items: center;
+    color: var(--ac-text-dim);
+    font-variant-numeric: tabular-nums;
+    border-color: transparent;
+    background: none;
+}
+
 .ac-date-row__input::placeholder {
     color: rgba(255, 255, 255, 0.3);
 }

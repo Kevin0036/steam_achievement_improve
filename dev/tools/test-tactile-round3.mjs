@@ -13,11 +13,11 @@
  *     · .ac-inspect__veil + .ac-inspect__stage > .ac-inspect__card > .ac-inspect__rotor
  *     · .ac-inspect__rotor > .ac-inspect__face--front / --back（基类 .ac-inspect__face，内含 .ac-card > .ac-card__tilt > .ac-cf / .ac-cb）
  *     · .ac-inspect__rotor > .ac-rim > i（一圈鎏金卡边，cardrim.js）
- *     · .ac-inspect__controls（与 stage 同级）> button.ac-inspect__flip + button.ac-inspect__close
+ *     · .ac-inspect__controls（与 stage 同级）> button.ac-inspect__replay（只读册子和减弱动态时没有）+ button.ac-inspect__close
  *     · 原卡槽标记 .ac-slot[data-inspecting]（侧开空窗）
  *   检视交互与清理：
  *     · rotor inline style.transform 含 rotateY；水平拖动一倍卡宽约 180°，连续 360° 拖转
- *     · F 键与 .ac-inspect__flip 翻面；点背景 veil / 按 Esc / 点 .ac-inspect__close 插回
+ *     · F 键翻面；点背景 veil / 按 Esc / 点 .ac-inspect__close 插回；R 键与 .ac-inspect__replay 重新入册
  *     · 检视期间阻止滚轮翻页；只读 / 借阅可用；减弱动态可用；goTo / replaceCards / destroy 立即清理
  *
  * 环境变量沿用 test-tactile-round2：AC_PLAYWRIGHT_MODULE / AC_CHROMIUM / AC_THEME_ROOT。
@@ -409,7 +409,7 @@ test('DOM 接口约定与侧开空窗：阶段流转、层级结构、真实卡�
     assert.ok(structure.hasVeil && structure.hasStage && structure.hasControls && structure.controlsSiblingOfStage);
     assert.equal(structure.hasFlipBtn, false, '底部操作栏不应显示多余的翻面按钮');
     assert.equal(structure.hasCloseBtn, true, '底部操作栏应保留放回按钮');
-    assert.equal(structure.controlButtons, 1, '底部操作栏应只有放回一个按钮');
+    assert.equal(structure.controlButtons, 2, '底部操作栏应只有重新入册和放回');
     assert.ok(structure.hasRotor && structure.rotorTransformStyle === 'preserve-3d');
     assert.match(structure.rotorInlineTransform, /rotateY\(/i, 'rotor inline transform 应含 rotateY');
     assert.ok(structure.frontOk && structure.backOk, '正反面内需挂 .ac-card > .ac-card__tilt > 真实卡面');
@@ -843,5 +843,163 @@ test('检视星光：长按拖出和键盘抽出、翻回正面时大小星继�
     await card.press('Enter');
     await waitInspectReady(page);
     await checkStars();
+    await closeViaEsc(page);
+});
+
+/* ── 重新入册 ─────────────────────────────────────────────────────────── */
+
+const LEFTOVERS = '.ac-intro, .ac-intro-veil, .ac-intro-burst, .ac-intro-film, .ac-inspect, [data-incoming], [data-inserting], [data-inspecting], [data-intro]';
+
+/** 摊开到一张游玩时长落在 (from, to] 分钟里的卡，返回它的下标 */
+const showTier = (page, from, to) => page.evaluate(([a, b]) => {
+    const i = window.__book.cards.findIndex((c, n) => n > 4 && c.playtimeMin > a && c.playtimeMin <= b);
+    window.__book.goTo(i);
+    return i;
+}, [from, to]);
+const cardAt = (page, i) => page.locator(`.ac-card[tabindex="0"][data-index="${i}"]`).first();
+async function openCard(page, i) {
+    await cardAt(page, i).press('Enter');
+    await waitInspectReady(page);
+}
+const introStarted = (page) => page.waitForSelector('.ac-intro', { state: 'attached', timeout: 6000 });
+const introDone = (page) => page.waitForFunction(() => !document.querySelector('.ac-inspect, .ac-book[data-intro]'), null, { timeout: 15000 });
+/** 记下同时在演的替身卡最多有几张、一共演了几次 */
+const countStages = (page) => page.evaluate(() => {
+    window.__stages = { most: 0, total: 0 };
+    new MutationObserver((records) => {
+        window.__stages.most = Math.max(window.__stages.most, document.querySelectorAll('.ac-intro').length);
+        for (const r of records) for (const n of r.addedNodes) if (n.classList?.contains('ac-intro')) window.__stages.total += 1;
+    }).observe(document.querySelector('.ac-book'), { childList: true });
+});
+
+test('重新入册：三档都能重看，播完停在原页、不留痕迹，还能马上再来一次', async t => {
+    await Promise.all([['fast', 0, 899], ['standard', 900, 3000], ['heavy', 3000, 1e9]].map(async ([tier, from, to]) => {
+        const page = await cardpack(t, 'fast=lightning');
+        const i = await showTier(page, from, to);
+        const state = () => page.evaluate(() => ({ page: window.__book.page, order: window.__book.cards.map((c) => c.appid).join() }));
+        const before = await state();
+        await countStages(page);
+        for (let round = 1; round <= (tier === 'fast' ? 2 : 1); round += 1) {
+            await openCard(page, i);
+            await page.click('.ac-inspect__replay');
+            await introStarted(page);
+            assert.ok(await page.evaluate((n) => document.querySelector(`.ac-slot[data-index="${n}"]`).hasAttribute('data-incoming'), i), `${tier}：演出时卡槽是空的`);
+            await introDone(page);
+            assert.equal(await page.evaluate(() => window.__stages.total), round, `${tier}：每点一次只演一遍`);
+        }
+        assert.deepEqual(await state(), before, `${tier}：页码和卡片顺序不变`);
+        assert.equal(await page.locator(LEFTOVERS).count(), 0, `${tier}：没有残留`);
+        assert.equal(await page.evaluate(() => document.activeElement?.dataset.index), String(i), `${tier}：焦点还给这张卡`);
+        assert.equal(await cardAt(page, i).evaluate((n) => getComputedStyle(n).visibility), 'visible');
+    }));
+});
+
+test('厚重档：端详时有金粉，卡片插进膜里以后旁边不留粒子', async t => {
+    const page = await cardpack(t);
+    const i = await showTier(page, 3000, 1e9);
+    await openCard(page, i);
+    await page.evaluate(() => {
+        window.__motes = { admiring: 0, seated: 0, samples: 0 };
+        const sample = () => {
+            const landing = document.querySelector('.ac-slot[data-inserting]');
+            const shown = [...document.querySelectorAll('.ac-intro__mote')]
+                .filter((n) => Number(getComputedStyle(n).opacity) * Number(getComputedStyle(n.parentElement).opacity) > 0.03).length;
+            if (landing) window.__motes.samples += 1;
+            const key = landing ? 'seated' : 'admiring';
+            window.__motes[key] = Math.max(window.__motes[key], shown);
+            requestAnimationFrame(sample);
+        };
+        sample();
+    });
+    await page.click('.ac-inspect__replay');
+    await introDone(page);
+    const motes = await page.evaluate(() => window.__motes);
+    assert.ok(motes.samples > 5, JSON.stringify(motes));
+    assert.ok(motes.admiring > 5, JSON.stringify(motes));
+    assert.equal(motes.seated, 0, JSON.stringify(motes));
+});
+
+test('重新入册：从背面那一页抽出来的，先翻回正面再演', async t => {
+    const page = await cardpack(t);
+    const i = await showTier(page, 900, 3000);
+    const at = await page.evaluate(() => window.__book.page);
+    await page.evaluate((n) => window.__book.goTo(n + 1), i);
+    assert.equal(await page.evaluate(() => window.__book.page), at + 1);
+    await openCard(page, i);
+    await page.click('.ac-inspect__replay');
+    await introDone(page);
+    assert.equal(await page.evaluate(() => window.__book.page), at);
+    assert.equal(await page.locator(LEFTOVERS).count(), 0);
+});
+
+test('重新入册：R 键和 Tab 可用，离场途中再按什么都不会打断或重演', async t => {
+    const page = await cardpack(t, 'fast=fire');
+    const i = await showTier(page, 0, 899);
+    await countStages(page);
+    await openCard(page, i);
+    const focused = () => page.evaluate(() => document.activeElement?.className);
+    assert.equal(await focused(), 'ac-inspect__close', '默认停在放回上');
+    await page.keyboard.press('Tab');
+    assert.equal(await focused(), 'ac-inspect__replay');
+    await page.keyboard.press('Tab');
+    assert.equal(await focused(), 'ac-inspect__close');
+    await page.keyboard.press('r');
+    assert.equal(await page.getAttribute('.ac-inspect', 'data-phase'), 'leaving');
+    for (const key of ['r', 'Escape', 'f']) await page.keyboard.press(key);
+    await introStarted(page);
+    await introDone(page);
+    assert.equal(await page.evaluate(() => window.__stages.total), 1);
+    assert.equal(await page.locator(LEFTOVERS).count(), 0);
+});
+
+test('重新入册：借来的册子和减弱动态时没有这个按钮', async t => {
+    for (const [query, options] of [['readOnly=1'], ['', { reducedMotion: 'reduce' }]]) {
+        const page = await cardpack(t, query, options);
+        await openCard(page, await showTier(page, 900, 3000));
+        assert.equal(await page.locator('.ac-inspect__controls button').count(), 1);
+        await page.keyboard.press('r');
+        assert.equal(await page.getAttribute('.ac-inspect', 'data-phase'), 'ready');
+        await closeViaEsc(page);
+    }
+});
+
+test('重新入册途中来了新卡：排在后面，一张一张演', async t => {
+    const page = await cardpack(t, 'fast=lightning');
+    const i = await showTier(page, 0, 899);
+    await countStages(page);
+    await openCard(page, i);
+    await page.click('.ac-inspect__replay');
+    await introStarted(page);
+    const done = await page.evaluate(() => {
+        const cards = window.__book.cards.slice();
+        const fresh = cards.findLast((c) => c.playtimeMin > 0 && c.playtimeMin < 900);
+        return window.__book.introduce(cards, [fresh.appid]);
+    });
+    assert.equal(done, true);
+    assert.deepEqual(await page.evaluate(() => window.__stages), { most: 1, total: 2 });
+    assert.equal(await page.locator(LEFTOVERS).count(), 0);
+});
+
+test('重新入册途中关掉册子：立刻停下，不报错', async t => {
+    await Promise.all(['leaving', 'flying'].map(async (when) => {
+        const page = await cardpack(t);
+        await openCard(page, await showTier(page, 900, 3000));
+        await page.click('.ac-inspect__replay');
+        if (when === 'flying') await introStarted(page);
+        await page.evaluate(() => window.__book.destroy());
+        await page.waitForTimeout(900);
+        assert.equal(await page.locator('.ac-book, .ac-inspect, .ac-intro').count(), 0, when);
+    }));
+});
+
+test('新卡刚入册完，不用翻页就能抽出来', async t => {
+    const page = await cardpack(t, 'fast=lightning');
+    const i = await page.evaluate(async () => {
+        const cards = window.__book.cards.slice();
+        const at = cards.findLastIndex((c) => c.playtimeMin > 0 && c.playtimeMin < 900);
+        await window.__book.introduce(cards, [cards[at].appid]);
+        return at;
+    });
+    await openCard(page, i);
     await closeViaEsc(page);
 });

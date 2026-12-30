@@ -11,7 +11,7 @@
  */
 
 import STR from './strings.js';
-import { formatCardDate, formatHours } from './cardview.js';
+import { formatCardDate, formatCardHours } from './cardview.js';
 
 const SVG_NS = 'http://www.w3.org/2000/svg';
 
@@ -203,7 +203,7 @@ function buildTree(doc, { index, target, games }) {
         const bloom = 0.85 + Math.min(1, playHours / 120) * 0.45;
         const group = svgEl(doc, 'g');
         const label = game
-            ? STR.tree.game(game.name, formatCardDate(game.completedAt), formatHours(game.playtimeMin))
+            ? STR.tree.game(game.name, formatCardDate(game.completedAt), formatCardHours(game))
             : null;
         if (label) {
             const title = svgEl(doc, 'title');

@@ -581,6 +581,15 @@
     font-weight: 700;
 }
 
+/* 推不出全成就时长的卡：数字是总时长，前面的「≤」轻一点，不和数字抢 */
+.ac-cf__upper {
+    margin-right: 0.16em;
+    font-size: 0.86em;
+    font-style: normal;
+    font-weight: 500;
+    opacity: 0.6;
+}
+
 .ac-cf__num span {
     margin-left: 0.1em;
     font-size: 0.86em;

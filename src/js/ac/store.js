@@ -21,6 +21,8 @@
 import * as data from './datasource.js';
 import * as cache from './cache.js';
 import * as accounts from './accounts.js';
+import { boundByReplay, needsClearTime, resolveClear, sameCompletion } from './cleartime.js';
+import { latestReplayYear, REPLAY_FIRST_YEAR } from './yearreplay.js';
 import {
     applyCustomArtToCard,
     applySetsToCard,
@@ -42,6 +44,7 @@ import {
     suspectSets,
     verifyExtraCompletion,
 } from './model.js';
+import { pruneTones } from './tone.js';
 import { Generation, log, warn, tagged } from './utils.js';
 
 const out = tagged('store');
@@ -62,6 +65,18 @@ const METADATA_LIMIT = 100;
 const METADATA_BUDGET_MS = 30000;
 const MISSING_COOLDOWN_MS = 7 * 24 * 60 * 60 * 1000;
 const ERROR_COOLDOWN_MS = 5 * 60 * 1000;
+/** 一批解锁率没查完时，歇这么久接着查下一批 */
+const RARITY_BATCH_GAP_MS = 5000;
+/** 请求没成（超时 / 报错）：再试的间隔，一次比一次长 */
+const RARITY_ERROR_DELAYS_MS = [5, 15, 60, 6 * 60].map((min) => min * 60 * 1000);
+/** Steam 答了、但没给解锁率：隔几小时再问，最长三天 */
+const RARITY_EMPTY_DELAYS_MS = [6, 24, 72].map((hour) => hour * 60 * 60 * 1000);
+/** 还没连上 Steam：不记到游戏头上，过一会儿整批再来 */
+const RARITY_OFFLINE_DELAYS_MS = [15, 30, 60, 300].map((sec) => sec * 1000);
+/** 册子开着时最多等这么久再自动重试，更久的留给下次打开 */
+const RARITY_WAIT_MAX_MS = 60 * 60 * 1000;
+/** 集合成绩单里还缺解锁率时，这么久就重查一次 */
+const SETS_UNRATED_MS = RARITY_EMPTY_DELAYS_MS[0];
 /** 成就集合的成绩单多久重查一次：稀有数会漂移，按 30 天轮换（和全球完成率同一个期限） */
 const SETS_REFRESH_MS = RARE_REFRESH_AGE_MS;
 /**
@@ -73,15 +88,25 @@ const SETS_RECHECK_ALL_MS = 3 * 24 * 60 * 60 * 1000;
 let failures = new Map();
 function cooling(kind, card) {
     const entry = failures.get(`${kind}:${card.appid}`);
-    // 旧版没尝试用同一份成就表补缺，升级后允许复查一次；新结果继续按原周期冷却。
+    // 1.3.0 及以前没拿到解锁率会等满 7 天（记录里没有次数）：升级后立即重查。
     // 旧版把只有 strHeroURL 的正常响应当成缺图，升级后立即重查。
     if (kind === 'art' && entry?.reason === 'request-unavailable') return false;
-    if (entry?.reason === 'partial-global-percentages') return false;
+    if (kind === 'rarity' && !(entry?.tries > 0)) return false;
     return entry?.total === card.total && entry.retryAt > Date.now();
 }
 
 function recordFailure(kind, card, reason, ttl = MISSING_COOLDOWN_MS) {
     failures.set(`${kind}:${card.appid}`, { total: card.total, reason, retryAt: Date.now() + ttl });
+    cache.writeFailures(failures);
+}
+
+/** 解锁率没取到：同一个原因连着失败，间隔逐次拉长 */
+function recordRarityFailure(card, reason, delays) {
+    const key = `rarity:${card.appid}`;
+    const last = failures.get(key);
+    const tries = last?.total === card.total && last.reason === reason && last.tries > 0 ? last.tries + 1 : 1;
+    const at = Date.now();
+    failures.set(key, { total: card.total, reason, tries, at, retryAt: at + delays[Math.min(tries, delays.length) - 1] });
     cache.writeFailures(failures);
 }
 
@@ -188,6 +213,11 @@ let manualDates = new Map();
 /** appid → 分钟；和手动日期一样，load() 时读入、set / clear 时就地维护 */
 let manualTimes = new Map();
 
+/** appid → { minutes, at }；手动填的全成就时长，维护方式同上 */
+let manualClears = new Map();
+/** 上次看册子时的卡片：里面的总时长和最后游玩时间，可能比现在的更靠近打满那一刻 */
+let previousReadings = new Map();
+
 /** 用户隐藏的卡片 appid 集合（按账号隔离，保存在 cache.readHidden） */
 let hiddenAppids = new Set();
 let hiddenLoaded = false;
@@ -286,6 +316,146 @@ function applyManualTimes(cards) {
     });
     return changed ? next : cards;
 }
+
+/* ── 全成就时长 ─────────────────────────────────────────────────────────── */
+
+const readingOf = (card) =>
+    card?.playtimeSource === 'api' ? { playtime: card.playtimeMin, lastPlayed: card.lastPlayed } : null;
+
+/**
+ * 给卡片配上全成就时长（见 cleartime.js）。算出来的存进缓存、和完成时间绑在一起，以后不再重算。
+ * 要在合并手动日期 / 时长之前调用：手动日期只精确到天，手动时长也不是 Steam 的读数。
+ *
+ * 卡片上多出的字段：
+ *   clearMin / clearSource  卡面用的那个：蓝徽章是本体打满时，蓝紫徽章是本体和 DLC 集合都打满时，和杯数同一口径
+ *   clearMax                推不出来时已知的上限：之后再玩也不会变大
+ *   clearAt                 它对应的完成时间
+ *   clearBaseMin            本体打满时的时长（徽章翻新从它开始涨）
+ */
+function attachClearTimes(cards) {
+    const records = cache.readClearTimes();
+    const samples = cache.readUnlockSamples();
+    const replay = new Map([...cache.readReplay()].filter(([, { months }]) => months).map(([year, { months }]) => [year, months]));
+    let changed = false;
+
+    const judge = (card, scope, completedAt) => {
+        const record = records.get(card.appid);
+        const known = sameCompletion(record?.[scope]?.at, completedAt) ? record[scope] : null;
+        if (known?.minutes != null) return known;
+        const live = readingOf(card);
+        const result = resolveClear({
+            completedAt,
+            samples: samples.get(card.appid),
+            live,
+            previous: readingOf(previousReadings.get(card.appid)),
+            bound: boundByReplay({ appid: card.appid, ...live, completedAt, replay }),
+        });
+        // 以前知道的上限一直成立，后来又玩了也不会把它顶上去
+        if (result.minutes == null && known?.max != null) result.max = Math.min(known.max, result.max ?? Infinity);
+        if (result.minutes != null || (result.max != null && result.max !== known?.max)) {
+            const { source, minutes, max } = result;
+            records.set(card.appid, { ...record, [scope]: minutes != null ? { at: completedAt, minutes, source } : { at: completedAt, max } });
+            changed = true;
+        }
+        return result;
+    };
+
+    const next = cards.map((card) => {
+        if (card.source === 'external') return card;
+        const base = judge(card, 'base', card.completedAt);
+        const shown = card.allSets === true ? judge(card, 'all', card.sets?.allCompletedAt) : base;
+        return {
+            ...card,
+            clearMin: shown.minutes ?? null,
+            clearSource: shown.source,
+            clearMax: shown.max ?? null,
+            clearAt: (card.allSets === true ? card.sets?.allCompletedAt : card.completedAt) ?? null,
+            clearBaseMin: base.minutes ?? null,
+        };
+    });
+    if (changed) cache.writeClearTimes(records);
+    return next;
+}
+
+/** 撤销手动全成就时长后退回的值：缓存里算过就用它，否则回到「推不出来」 */
+function computedClear(card) {
+    const known = cache.readClearTimes().get(card.appid)?.[card.allSets === true ? 'all' : 'base'];
+    return known?.minutes != null && sameCompletion(known.at, card.clearAt)
+        ? { clearMin: known.minutes, clearSource: known.source }
+        : { clearMin: null, clearSource: 'none' };
+}
+
+/** 上次没取到的年份隔这么久再试 */
+const REPLAY_RETRY_MS = 24 * 60 * 60 * 1000;
+let replayTask = null;
+
+/**
+ * 还有推不出来的卡：取 Steam 年度回顾，用每个月的时长再推一次。
+ * 只在卡面选了全成就时长时由页面调用；取到的年份存在本地，以后不再请求。
+ */
+export function refineClearTimes() {
+    replayTask ??= refineWithReplay()
+        .catch((err) => out.log(`用年度回顾推全成就时长失败：${err?.message ?? err}`))
+        .finally(() => { replayTask = null; });
+    return replayTask;
+}
+
+async function refineWithReplay() {
+    const isCurrent = accountGuard();
+    // 手动日期只精确到天，不能拿来算
+    const waiting = () => state.cards.filter((card) => needsClearTime(card) && card.clearAt > 0 && card.completedAtSource !== 'manual');
+    const cards = waiting();
+    if (cards.length === 0) return;
+
+    const first = Math.min(...cards.map((card) => new Date(card.clearAt * 1000).getUTCFullYear()));
+    const years = cache.readReplay();
+    let fetched = false;
+    for (let year = Math.max(REPLAY_FIRST_YEAR, first); year <= latestReplayYear(); year += 1) {
+        const known = years.get(year);
+        if (known?.months || (known && Date.now() - known.triedAt < REPLAY_RETRY_MS)) continue;
+        const months = await data.requestReplay(year);
+        if (!isCurrent()) return;
+        years.set(year, { triedAt: Date.now(), months });
+        fetched = true;
+    }
+    if (!fetched) return;
+    cache.writeReplay(years);
+
+    const targets = waiting();
+    const refined = new Map(applyManualClears(attachClearTimes(targets)).map((card) => [card.appid, card]));
+    const better = targets.filter((card) => {
+        const next = refined.get(card.appid);
+        return next.clearMin !== card.clearMin || next.clearMax !== card.clearMax;
+    });
+    out.log(`年度回顾：${targets.length} 张推不出来的，${better.length} 张有了更准的时长`);
+    if (better.length === 0) return;
+    const changed = new Set(better.map((card) => card.appid));
+    setState({ cards: state.cards.map((card) => (changed.has(card.appid) && card.source !== 'external' ? refined.get(card.appid) : card)) });
+}
+
+/** 手动填的优先；但填完以后又重新打满过、而且这次算得出来，就用新算的 */
+function applyManualClears(cards) {
+    let changed = false;
+    const next = cards.map((card) => {
+        const manual = card.source === 'external' ? null : manualClears.get(card.appid);
+        if (manual) {
+            if (card.clearSource === 'manual' && card.clearMin === manual.minutes) return card;
+            const outdated = manual.at != null && card.clearAt != null && !sameCompletion(manual.at, card.clearAt);
+            if (outdated && card.clearMin != null) return card;
+            changed = true;
+            return { ...card, clearMin: manual.minutes, clearSource: 'manual' };
+        }
+        if (card.clearSource === 'manual') {
+            changed = true;
+            return { ...card, ...computedClear(card) };
+        }
+        return card;
+    });
+    return changed ? next : cards;
+}
+
+/** 用户手动填的日期、时长、全成就时长，一起盖到卡片上 */
+const applyManual = (cards) => applyManualClears(applyManualTimes(applyManualDates(cards)));
 
 /** 用客户端当前 appStore 实时刷新所有本账号卡片的本地自定义封面（缓存首屏和重新打开卡包都能 0ms 同步） */
 function applyLiveCustomArt(cards) {
@@ -537,6 +707,8 @@ function detectUpgrades(cards, fresh, previousCards, persist = true) {
                 common: base?.common,
                 total: base?.total,
                 playtimeMin: before && before.allSets !== true ? before.playtimeMin : card.playtimeMin,
+                // 本体打满时的时长（卡面选了全成就时长时，翻新从它涨起）；推不出来就不带
+                ...(card.clearBaseMin != null ? { clearMin: card.clearBaseMin } : {}),
             },
         });
     }
@@ -586,7 +758,8 @@ async function judgeSets(appid, progress, setsCache, reserve, { force = false } 
     const sig = setSignature(progress);
     const cached = setsCache.get(appid);
     const age = Date.now() - (cached?.checkedAt ?? 0);
-    const maxAge = cached?.sets.allSets ? SETS_RECHECK_ALL_MS : SETS_REFRESH_MS;
+    const unrated = (cached?.sets.allSets ? cached.sets.all : cached?.sets.base)?.unrated > 0;
+    const maxAge = unrated ? SETS_UNRATED_MS : cached?.sets.allSets ? SETS_RECHECK_ALL_MS : SETS_REFRESH_MS;
     if (cached && cached.sig === sig && age < maxAge) return { sets: cached.sets };
     if (!force && !cached && !suspectSets(progress)) return { sets: null };
 
@@ -992,7 +1165,7 @@ export async function refreshAccountSources({ force = false } = {}) {
 
 function showReviewSnapshot(assembled) {
     if (state.cards.length || !assembled.cards.length) return;
-    const own = applyManualTimes(applyManualDates(assembled.cards));
+    const own = applyManual(assembled.cards);
     const cards = mergedCards(own);
     setState({
         phase: 'ready', cards, syncing: true, fromCache: true,
@@ -1019,6 +1192,7 @@ export async function load({ silent = false } = {}) {
     if (!isCurrent()) return;
     manualDates = cache.readManualDates();
     manualTimes = cache.readManualTimes();
+    manualClears = cache.readManualClears();
     const hiddenList = [...syncHiddenFromCache()].sort((a, b) => a - b);
     if (JSON.stringify(state.hiddenAppids) !== JSON.stringify(hiddenList)) {
         state = { ...state, hiddenAppids: hiddenList };
@@ -1027,13 +1201,14 @@ export async function load({ silent = false } = {}) {
     // 上次给你看的那一册：徽章翻新时，翻新前的游玩时长从这里取；它的保存时间就是你上次看册子的时候
     const previous = cache.readState();
     const previousCards = new Map((previous?.cards ?? []).map((card) => [card.appid, card]));
+    previousReadings = previousCards;
     const lastSeenAt = previous?.savedAt ?? 0;
 
     // 1) 先上本地派生缓存，让首屏立刻有东西（同时用 appStore 实时校准本地自定义封面，老游戏换图立刻生效）
     if (!silent) {
         const cached = previous;
         if (cached && cached.cards.length > 0) {
-            const ownCards = applyLiveCustomArt(applyManualTimes(applyManualDates(cached.cards)));
+            const ownCards = applyLiveCustomArt(applyManual(cached.cards));
             const cachedCards = mergedCards(ownCards);
             setState(
                 {
@@ -1148,8 +1323,8 @@ export async function load({ silent = false } = {}) {
     for (const [appid, entry] of validation.setDates) dates.set(appid, entry);
     if (validation.dates.size || validation.setDates.size) cache.writeDates(dates);
     // 手动日期 / 时长放在成就接口之后合并：用户填的就是最终值，接口后来取到了也以手动为准
-    const cards = applyManualTimes(
-        applyManualDates(
+    const cards = applyManual(
+        attachClearTimes(
             assembled.cards.map((card) => {
                 let next = card;
                 const known = dates.get(card.appid);
@@ -1227,13 +1402,14 @@ export async function load({ silent = false } = {}) {
     );
 
     cache.writeState(cards);
+    pruneTones(cards.map((card) => card.appid));
     out.log(getDiagnostics());
 
     // 4) 不在库里的游戏补上真名
     fillMissingNames(cards, isCurrent);
 
     // Global percentages and artwork load independently of completion dates.
-    startCachedMetadata(cards, dates, isCurrent);
+    startCachedMetadata(cards, dates, new Set(fresh), isCurrent);
 
     // 5) 后台串行补完成日期；绝不再从个人成就接口取全球完成率。
     startDateBackfill(cards, dates, fresh, isCurrent, validation.remaining, validation.deferred);
@@ -1256,7 +1432,35 @@ function sameArt(before, after) {
     });
 }
 
-function startCachedMetadata(cards, dates, isCurrent) {
+/** 等一会儿；关上册子（signal 取消）时马上结束，不留定时器 */
+function rest(ms, signal) {
+    return new Promise((resolve) => {
+        const done = () => {
+            clearTimeout(timer);
+            signal.removeEventListener('abort', done);
+            resolve();
+        };
+        const timer = setTimeout(done, ms);
+        signal.addEventListener('abort', done, { once: true });
+        if (signal.aborted) done();
+    });
+}
+
+const lacksRarity = (c) => c.rare == null || c.common == null || c.unrated !== 0 || c.rare + c.common !== c.total;
+
+/**
+ * 还缺解锁率、现在可以查的卡。没查过的在前（新入册的最先，再按最近游玩），
+ * 查过没拿到的按上次查的时间从早到晚 —— 几款一直超时的游戏不会每次都挡在最前面。
+ */
+function rarityQueue(cards, fresh) {
+    const askedAt = (c) => failures.get(`rarity:${c.appid}`)?.at ?? 0;
+    return cards.filter((c) => lacksRarity(c) && !cooling('rarity', c)).sort((a, b) =>
+        askedAt(a) - askedAt(b)
+        || Number(fresh.has(b.appid)) - Number(fresh.has(a.appid))
+        || (b.lastPlayed ?? 0) - (a.lastPlayed ?? 0));
+}
+
+function startCachedMetadata(cards, dates, fresh, isCurrent) {
     const controller = new AbortController();
     metadataController = controller;
     const signal = controller.signal;
@@ -1264,51 +1468,76 @@ function startCachedMetadata(cards, dates, isCurrent) {
 
     // Each worker is serial; global stats never wait for artwork or date requests.
     (async () => {
-        let updated = 0;
         // 按成就集合判定的卡，杯数来自集合成绩单（只算本体，或本体 + DLC），整张成就表的全球完成率会算错口径；
         // 它们的稀有数随成绩单按期重查（见 judgeSets）
-        const eligible = cards.filter((c) => !c.sets && !cooling('rarity', c));
-        const aging = eligible.filter((c) => c.rare != null && c.common != null && c.unrated === 0 && c.rare + c.common === c.total
+        const own = () => cards.map((c) => findCard(c.appid)).filter((c) => c && !c.sets);
+        const aging = own().filter((c) => !lacksRarity(c) && !cooling('rarity', c)
             && Date.now() - (dates.get(c.appid)?.fetchedAt ?? 0) > RARE_REFRESH_AGE_MS)
-            .sort((a, b) => (dates.get(a.appid)?.fetchedAt ?? 0) - (dates.get(b.appid)?.fetchedAt ?? 0));
-        const missing = eligible.filter((c) => c.rare == null || c.common == null || c.unrated !== 0 || c.rare + c.common !== c.total);
-        const deadline = Date.now() + METADATA_BUDGET_MS;
-        for (const card of [...missing, ...aging.slice(0, RARE_REFRESH_PER_OPEN)].slice(0, METADATA_LIMIT)) {
-            if (!active()) return;
-            if (Date.now() >= deadline) break;
-            const result = await data.requestGlobalAchievements(card.appid, { signal, expectedTotal: card.total });
-            if (!active()) return;
-            const current = findCard(card.appid);
-            const rarity = computeRarityCounts(result, current?.total);
-            if (!current) continue;
-            if (!rarity || rarity.unrated === current.total) {
-                // null 也可能来自离线、超时或接口暂不可用，不能据此认定长期缺失。
-                recordFailure('rarity', current, result ? 'no-global-percentages' : 'request-unavailable',
-                    result ? MISSING_COOLDOWN_MS : ERROR_COOLDOWN_MS);
-                continue;
+            .sort((a, b) => (dates.get(a.appid)?.fetchedAt ?? 0) - (dates.get(b.appid)?.fetchedAt ?? 0))
+            .slice(0, RARE_REFRESH_PER_OPEN);
+
+        /** 查一批（最多 30 秒）。@returns {Promise<{updated:number, offline:boolean}>} */
+        const runBatch = async (batch) => {
+            const deadline = Date.now() + METADATA_BUDGET_MS;
+            let updated = 0;
+            let offline = false;
+            for (const card of batch) {
+                if (!active() || Date.now() >= deadline) break;
+                const result = await data.requestGlobalAchievements(card.appid, { signal, expectedTotal: card.total });
+                if (!active()) break;
+                const current = findCard(card.appid);
+                if (!current) continue;
+                const rarity = computeRarityCounts(result, current.total);
+                const missing = rarity?.unrated ?? current.total;
+                // 带 reason = 接口这次没成，手里最多是本地缓存里的旧表：过几分钟就值得再问
+                if (missing > 0 && result?.reason === 'offline') offline = true;
+                else if (missing > 0 && (result?.reason || !rarity)) recordRarityFailure(current, result?.reason ?? 'error', RARITY_ERROR_DELAYS_MS);
+                else if (missing > 0) {
+                    const why = missing < current.total ? 'partial' : result.rgAchievements.length > current.total ? 'total-mismatch' : 'no-rates';
+                    recordRarityFailure(current, why, RARITY_EMPTY_DELAYS_MS);
+                } else clearFailure('rarity', card.appid);
+                if (missing === current.total) continue;
+                // A partial response must not erase a more complete classification.
+                if (current.rare != null && Number.isFinite(current.unrated) && rarity.unrated > current.unrated) continue;
+                const fetchedAt = Date.now();
+                patchCard(card.appid, { ...rarity, raritySource: result.source, rarityFetchedAt: fetchedAt });
+                const known = dates.get(card.appid);
+                dates.set(card.appid, {
+                    completedAt: known?.total === current.total ? known.completedAt : null,
+                    total: current.total, ...rarity, fetchedAt,
+                });
+                cache.writeDates(dates);
+                updated++;
+                await sleep(DATE_FETCH_GAP_MS);
             }
-            // A partial response must not erase a more complete classification.
-            if (current.rare != null && Number.isFinite(current.unrated) && rarity.unrated > current.unrated) {
-                recordFailure('rarity', current, 'partial-global-percentages-v2');
-                continue;
+            return { updated, offline };
+        };
+
+        /** 下一批隔多久开始；null = 没有要查的，或者要等太久，留给下次打开 */
+        const nextWait = () => {
+            const waiting = own().filter(lacksRarity);
+            if (waiting.length === 0) return null;
+            if (rarityQueue(waiting, fresh).length > 0) return RARITY_BATCH_GAP_MS;
+            const wait = Math.min(...waiting.map((c) => failures.get(`rarity:${c.appid}`).retryAt)) - Date.now();
+            return wait <= RARITY_WAIT_MAX_MS ? Math.max(wait, RARITY_BATCH_GAP_MS) : null;
+        };
+
+        let offlineRounds = 0;
+        for (let round = 0; active(); round += 1) {
+            const batch = rarityQueue(own(), fresh);
+            if (round === 0) batch.push(...aging);
+            const { updated, offline } = await runBatch(batch.slice(0, METADATA_LIMIT));
+            if (!active()) return;
+            if (round === 0 || updated > 0) {
+                cache.writeState(state.cards);
+                cache.flushWrites();
+                out.log(`全球完成率：更新 ${updated}/${cards.length} 款`);
             }
-            if (rarity.unrated > 0) recordFailure('rarity', current, 'partial-global-percentages-v2');
-            else clearFailure('rarity', card.appid);
-            const fetchedAt = Date.now();
-            patchCard(card.appid, { ...rarity, raritySource: result.source, rarityFetchedAt: fetchedAt });
-            const known = dates.get(card.appid);
-            dates.set(card.appid, {
-                completedAt: known?.total === current.total ? known.completedAt : null,
-                total: current.total, ...rarity, fetchedAt,
-            });
-            cache.writeDates(dates);
-            updated++;
-            await sleep(DATE_FETCH_GAP_MS);
+            const wait = nextWait();
+            if (wait == null) return;
+            offlineRounds = offline ? offlineRounds + 1 : 0;
+            await rest(offline ? RARITY_OFFLINE_DELAYS_MS[Math.min(offlineRounds, RARITY_OFFLINE_DELAYS_MS.length) - 1] : wait, signal);
         }
-        if (!active()) return;
-        cache.writeState(state.cards);
-        cache.flushWrites();
-        out.log(`全球完成率：更新 ${updated}/${cards.length} 款`);
     })().catch((err) => warn('读取全球完成率失败', err));
 
     (async () => {
@@ -1534,7 +1763,10 @@ function startDateBackfill(cards, known, fresh, isCurrent, limit, deferred) {
                     // 接口结果照常存进日期缓存（清除手动日期时还能退回来），
                     // 但绝不能覆盖用户当前填的手动日期
                     if (!manualDates.has(appid)) {
-                        patchCard(appid, { completedAt, completedAtSource: 'achievements-api' });
+                        // 日期到了才能算全成就时长；playtimeSource 是 manual 的卡没有 Steam 读数，照样算不出来
+                        const [dated] = applyManualClears(attachClearTimes([{ ...card, completedAt }]));
+                        const { clearMin, clearSource, clearMax, clearAt, clearBaseMin } = dated;
+                        patchCard(appid, { completedAt, completedAtSource: 'achievements-api', clearMin, clearSource, clearMax, clearAt, clearBaseMin });
                     }
                     finish(appid, true);
                 } else {
@@ -1691,11 +1923,40 @@ export function clearManualTime(appid) {
     return true;
 }
 
+/** @param {number} minutes 手动填的全成就时长；Steam 的总时长不受影响 */
+export function setManualClear(appid, minutes) {
+    if (!Number.isFinite(appid) || !Number.isFinite(minutes) || minutes <= 0) return false;
+    const card = findCard(appid);
+    if (!card || card.source === 'external') return false;
+
+    const rounded = Math.max(1, Math.round(minutes));
+    manualClears.set(appid, { minutes: rounded, at: card.clearAt ?? null });
+    cache.writeManualClears(manualClears);
+    patchCard(appid, { clearMin: rounded, clearSource: 'manual' }, {
+        manualRevision: state.manualRevision + 1,
+    });
+    out.log(`手动补全成就时长：${appid}`);
+    return true;
+}
+
+/** 撤销手动全成就时长 */
+export function clearManualClear(appid) {
+    if (!manualClears.has(appid)) return false;
+    const card = findCard(appid);
+    if (card?.source === 'external') return false;
+    manualClears.delete(appid);
+    cache.writeManualClears(manualClears);
+    if (card) patchCard(appid, computedClear(card), { manualRevision: state.manualRevision + 1 });
+    out.log(`已撤销手动全成就时长：${appid}`);
+    return true;
+}
+
 /** 弹窗里的「清除」：这张卡的日期和时长一起撤销 */
 export function clearManualEntry(appid) {
     const hadDate = clearManualDate(appid);
     const hadTime = clearManualTime(appid);
-    return hadDate || hadTime;
+    const hadClear = clearManualClear(appid);
+    return hadDate || hadTime || hadClear;
 }
 
 /**
@@ -1706,13 +1967,16 @@ export function clearManualEntry(appid) {
 export function clearAllManualEntries() {
     const clearedDates = new Set([...cache.readManualDates().keys(), ...manualDates.keys()]);
     const clearedTimes = new Set([...cache.readManualTimes().keys(), ...manualTimes.keys()]);
-    const cleared = new Set([...clearedDates, ...clearedTimes]);
+    const clearedClears = new Set([...cache.readManualClears().keys(), ...manualClears.keys()]);
+    const cleared = new Set([...clearedDates, ...clearedTimes, ...clearedClears]);
     if (cleared.size === 0) return 0;
 
     manualDates = new Map();
     manualTimes = new Map();
+    manualClears = new Map();
     cache.writeManualDates(manualDates);
     cache.writeManualTimes(manualTimes);
+    cache.writeManualClears(manualClears);
 
     const known = cache.readDates();
     let changed = false;
@@ -1727,6 +1991,10 @@ export function clearAllManualEntries() {
         if (clearedTimes.has(card.appid)) {
             const minutes = apiPlaytime(card.appid);
             next = { ...next, playtimeMin: minutes, playtimeSource: minutes == null ? 'none' : 'api' };
+            changed = true;
+        }
+        if (next.clearSource === 'manual') {
+            next = { ...next, ...computedClear(next) };
             changed = true;
         }
         return next;
@@ -1860,6 +2128,7 @@ export async function removeExtraGame(appid) {
 
     if (manualDates.delete(appid)) cache.writeManualDates(manualDates);
     if (manualTimes.delete(appid)) cache.writeManualTimes(manualTimes);
+    if (manualClears.delete(appid)) cache.writeManualClears(manualClears);
 
     const dates = cache.readDates();
     if (dates.delete(appid)) cache.writeDates(dates);
@@ -2087,6 +2356,8 @@ function resetStore() {
     resolvedNames.clear();
     manualDates = new Map();
     manualTimes = new Map();
+    manualClears = new Map();
+    previousReadings = new Map();
     hiddenAppids = new Set();
     hiddenLoaded = false;
     failures.clear();
@@ -2134,7 +2405,20 @@ export function getDiagnostics() {
         : '';
     const external = state.cards.filter((card) => card.source === 'external').length;
     const merged = external > 0 ? ` · 多账号 ${external}` : '';
-    return `成就收藏册诊断：库内 ${library} 款 · mapCache ${local.entries.size} 条 · ${remote} · 全成就 ${shown}${review} · total=0 ${zeroTotal} · 无缓存 ${assembled.noCacheCount}${merged}`;
+    const hours = { unlock: 0, estimate: 0, replay: 0, manual: 0, none: 0, pending: 0 };
+    for (const card of state.cards) if (card.clearSource in hours) hours[card.clearSource] += 1;
+    const clear = ` · 全成就时长 记录 ${hours.unlock} 反推 ${hours.estimate} 回顾 ${hours.replay} 手动 ${hours.manual} 推不出 ${hours.none}${hours.pending > 0 ? ` 等更新 ${hours.pending}` : ''}`;
+    const years = [...cache.readReplay()].map(([year, { months }]) => `${year}${months ? '✓' : '×'}`).join(' ');
+    const replay = years ? ` · 年度回顾 ${years}` : '';
+    // 卡面上还是问号的：没有失败记录的是还没轮到
+    const lacking = new Map();
+    for (const card of state.cards) {
+        if (!(card.unrated > 0)) continue;
+        const why = card.source === 'external' ? 'external' : failures.get(`rarity:${card.appid}`)?.reason ?? 'queued';
+        lacking.set(why, (lacking.get(why) ?? 0) + 1);
+    }
+    const rates = lacking.size > 0 ? ` · 缺解锁率 ${[...lacking].map(([why, n]) => `${why} ${n}`).join(' ')}` : '';
+    return `成就收藏册诊断：库内 ${library} 款 · mapCache ${local.entries.size} 条 · ${remote} · 全成就 ${shown}${review} · total=0 ${zeroTotal} · 无缓存 ${assembled.noCacheCount}${merged}${rates}${clear}${replay}`;
 }
 
 /** 供 selftest 用 */

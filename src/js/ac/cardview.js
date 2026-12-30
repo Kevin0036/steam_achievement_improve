@@ -109,6 +109,15 @@ export function formatHours(minutes) {
     return hours >= 100 ? `${Math.round(hours)}h` : `${hours.toFixed(1)}h`;
 }
 
+/** 推不出全成就时长的卡写成「≤ 总时长」（hoursKind 见 cleartime.js） */
+export const hoursPrefix = (card) => (card?.hoursKind === 'upper' ? '≤' : '');
+
+/** 年份页等处的一行小字用：这张卡的时长 */
+export function formatCardHours(card) {
+    const hours = formatHours(card?.playtimeMin);
+    return hours && hoursPrefix(card) + hours;
+}
+
 export function formatSerial(n) {
     return `No.${String(n).padStart(3, '0')}`;
 }
@@ -213,6 +222,16 @@ function stat(doc, kind, value, denominator, label) {
     return node;
 }
 
+/** 时长一格。hoursKind 见 cleartime.js：upper = 推不出全成就时长，数字是总时长，前面加「≤」 */
+function timeStat(doc, hours, kind) {
+    const label = kind === 'clear' ? STR.card.clearTime(hours) : kind === 'upper' ? STR.card.clearUpper(hours) : STR.card.playtime(hours);
+    const node = stat(doc, 'time', hours, null, label);
+    // 单独一个节点：徽章翻新时 setCardStats 只改 <b> 里的数字
+    const prefix = hoursPrefix({ hoursKind: kind });
+    if (prefix) node.querySelector('.ac-cf__num').prepend(el(doc, 'i', 'ac-cf__upper', { text: prefix, 'aria-hidden': 'true' }));
+    return node;
+}
+
 // 历史卡片的 hero 列表末尾可能混有 library_header。只在正面收口，
 // 不改年份页、卡背及 Steam 自定义背景设置。blob / data 供离线预览使用。
 export function frontArtUrls(art, { hiRes = false } = {}) {
@@ -243,7 +262,8 @@ export function frontArtUrls(art, { hiRes = false } = {}) {
  * @param {Document} doc
  * @param {object} card   { appid, name, total, rare, common, unrated, playtimeMin, completedAt, allSets, art: {hero, capsule, header} }
  *   allSets：本体和所有 DLC 成就集合都全成就，徽章换成蓝紫渐变那一枚（只完成本体时照旧是蓝色）
- * @param {object} ctx    { owner: {persona, avatar}, lite }
+ * @param {object} ctx    { owner: {persona, avatar}, lite, artUrls }
+ *   artUrls：调用方自己排好的插画地址（好友快报用），不给就按 frontArtUrls
  *   lite：书签翻阅时飞过的卡。封面、文字都保留，只省掉星星和高光这些一闪而过看不出来的效果
  */
 export function createCardFront(doc, card, ctx = {}) {
@@ -252,7 +272,7 @@ export function createCardFront(doc, card, ctx = {}) {
     const inner = el(doc, 'div', 'ac-cf__inner');
     root.append(inner);
 
-    const heroUrls = frontArtUrls(card.art, { hiRes: ctx.hiRes });
+    const heroUrls = ctx.artUrls ?? frontArtUrls(card.art, { hiRes: ctx.hiRes });
     // 取景框固定住渐隐的范围，图片自己在框里缩放 / 平移
     const frame = el(doc, 'div', 'ac-cf__artframe');
     const art = artImage(doc, heroUrls, 'ac-cf__art');
@@ -326,7 +346,7 @@ export function createCardStats(doc, card) {
     if (common > 0) stats.append(stat(doc, 'silver', String(common), common, STR.card.common(common)));
     if (pending > 0) stats.append(stat(doc, 'unrated', String(pending), pending, STR.card.unrated(pending)));
     const hours = formatHours(card.playtimeMin);
-    if (hours) stats.append(stat(doc, 'time', hours, null, STR.card.playtime(hours)));
+    if (hours) stats.append(timeStat(doc, hours, card.hoursKind));
     stats.dataset.count = String(stats.children.length);
     return stats;
 }

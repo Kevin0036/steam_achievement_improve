@@ -49,7 +49,7 @@ import { getTone, peekTone, toneToCss } from './tone.js';
 import { createYearPage, normalizeSelection, openYearPicker, yearKeyOf, yearLabel } from './yearpages.js';
 import { createTreePage, treeTypeName } from './treepage.js';
 import { createYearIndex, createYearMonths } from './yearfill.js';
-import { FIRE, HEAVY_LAND_AT, introTierOf, LIGHTNING, nextFastAct, playFireIntro, playHeavyIntro, playLightningIntro, seatNudge, STANDARD, STANDARD_FLY_AT, STANDARD_LAND_AT } from './introfx.js';
+import { FIRE, HEAVY_LAND_AT, introTierOf, LIGHTNING, nextFastAct, peekFastAct, playFireIntro, playHeavyIntro, playLightningIntro, seatNudge, STANDARD, STANDARD_FLY_AT, STANDARD_LAND_AT } from './introfx.js';
 import { createIntroSound } from './introsound.js';
 import { playUpgrade, upgradeOrbCount, upgradeSteps, upgradeTimeline } from './upgradefx.js';
 import { cardBeforeUpgrade } from './model.js';
@@ -94,6 +94,8 @@ const COVER_ZOOM_STEP = 100;
 
 /** 单页一张时，一次最多给这么多张新卡播入册动画（最新的几张），再多的直接放进册子 */
 const MAX_INTRO = 3;
+/** 重新入册时卡片往哪儿离场：和这一档入册的开场对上（见 introfx.js） */
+const REPLAY_EXIT = Object.freeze({ fast: 'up', heavy: 'down', standard: 'center' });
 /** 单页一张时的卡槽高度（cqh），入册动画用它把长度单位换算回卡片尺度 */
 const SLOT_HEIGHT_CQH = 74;
 /** 卡片插画在卡面上露出部分的宽高比，供取色时裁出同一块区域 */
@@ -442,6 +444,8 @@ export function createBook(container, { cards, owner = {}, perPage: requestedPer
     let deferredCards = null;
     /** 入册动画的 resolve：书被销毁时用它告诉调用方「没播完」 */
     let finishIntro = null;
+    /** 正在演（或最近演完）的那一场，后来的排在它后面 */
+    let onStage = null;
 
     /* ── 骨架 ─────────────────────────────────────────────────────────── */
 
@@ -881,13 +885,8 @@ export function createBook(container, { cards, owner = {}, perPage: requestedPer
             }
             if (i !== k) delete leaf.querySelector('.ac-leaf__face--front')?.dataset.quiet;
             if (i !== k - 1) delete leaf.querySelector('.ac-leaf__face--back')?.dataset.quiet;
-            for (const card of leaf.querySelectorAll('.ac-card')) {
-                const active = (card.dataset.side === 'front' && i === k) || (card.dataset.side === 'back' && i === k - 1);
-                // 待入册的卡槽还是空的，别让键盘焦点落进去
-                const next = active && !card.closest('.ac-slot[data-incoming]') ? 0 : -1;
-                if (card.tabIndex !== next) card.tabIndex = next;
-            }
         }
+        syncCardFocus();
         syncYearFocus();
         syncYearTabs();
 
@@ -896,6 +895,18 @@ export function createBook(container, { cards, owner = {}, perPage: requestedPer
         setBlockDepth(rightBlock, sequential ? total - k : k, total);
         book.toggleAttribute('data-at-start', k === 0);
         book.toggleAttribute('data-at-end', k === total);
+    }
+
+    /** 只有摊开的两面上的卡能点、能抽出来、能用键盘选中（都看 tabIndex） */
+    function syncCardFocus() {
+        for (const [i, leaf] of leaves) {
+            for (const card of leaf.querySelectorAll('.ac-card')) {
+                const active = (card.dataset.side === 'front' && i === k) || (card.dataset.side === 'back' && i === k - 1);
+                // 待入册的卡槽还是空的，别让键盘焦点落进去
+                const next = active && !card.closest('.ac-slot[data-incoming]') ? 0 : -1;
+                if (card.tabIndex !== next) card.tabIndex = next;
+            }
+        }
     }
 
     /** 年份页上的槽位按钮只有落在当前摊开的两面时才进入 Tab 顺序 */
@@ -2034,9 +2045,12 @@ export function createBook(container, { cards, owner = {}, perPage: requestedPer
         cancelCoverHold();
         resetWheel();
         resetTilt();
+        const card = list[Number(source.dataset.index)];
         inspection = inspectCard({
-            book, source, card: list[Number(source.dataset.index)], owner, applyTone, reduceMotion,
+            book, source, card, owner, applyTone, reduceMotion,
             onExit: () => { inspection = null; },
+            // 借来的册子不是自己的，不给重新入册
+            replay: readOnly ? null : { exit: REPLAY_EXIT[introTierOf(card)], prepare: prepareReplay(card), start: () => replayIntro(card.appid) },
         });
     }
 
@@ -2411,6 +2425,13 @@ export function createBook(container, { cards, owner = {}, perPage: requestedPer
         ).finally(() => animations.delete(anim));
     }
 
+    /** 备好闪电 / 火焰的显卡画布和着色器。返回能不能用 */
+    async function warmIntroGl(act) {
+        if (introGl?.lost) introGl = undefined; // 显卡上下文丢了，换一块新的
+        if (introGl === undefined) introGl = createIntroGl(doc);
+        return introGl ? introGl.warm(act === 'fire' ? 'fire' : 'bolt') : false;
+    }
+
     /** 等替身卡上的图加载出来再开演，最多等 timeout 毫秒 */
     function imagesReady(root, timeout = 1500) {
         const pending = [...root.querySelectorAll('img')].map(
@@ -2597,10 +2618,7 @@ export function createBook(container, { cards, owner = {}, perPage: requestedPer
             // 快速通关有两种演出轮流播，音效跟着演出走
             const act = tier === 'fast' ? (introFastStyle?.() ?? nextFastAct(win)) : tier;
             // 等图的同时把着色器编译好；显卡画布用不了时退回 introfx.js 的 canvas 版
-            const wantGl = tier === 'fast';
-            if (introGl?.lost) introGl = undefined; // 显卡上下文丢了，换一块新的
-            if (wantGl && introGl === undefined) introGl = createIntroGl(doc);
-            const [, glReady] = await Promise.all([imagesReady(stage), wantGl && introGl ? introGl.warm(act === 'fire' ? 'fire' : 'bolt') : false]);
+            const [, glReady] = await Promise.all([imagesReady(stage), tier === 'fast' ? warmIntroGl(act) : false]);
             if (disposed) return;
 
             const origin = introOriginOf();
@@ -3427,15 +3445,77 @@ export function createBook(container, { cards, owner = {}, perPage: requestedPer
         );
     }
 
-    /** 入册和翻新共用：等翻页停下再开演，演出期间书页不接收指针，演完了再处理排在后面的重排 */
+    async function runReplay(appid) {
+        const index = list.findIndex((card) => card.appid === appid);
+        if (index < 0) return true;
+        // 从背面那一页抽出来的：正面在相邻的一开，先翻过去
+        const target = clampLeaf(spreadOfIndex(index));
+        const moved = target !== k;
+        if (moved) {
+            if (Math.abs(target - k) === 1) await flip(target - k);
+            else {
+                k = target;
+                rebuild();
+            }
+        }
+        if (disposed) return false;
+        await wait(120);
+        if (disposed) return false;
+        await fly(index);
+        if (disposed) return false;
+        live.textContent = STR.book.replayed(list[index].name);
+        if (moved) notifyPage();
+        return true;
+    }
+
+    /** 卡片抽出来停稳就先备着：着色器现编要将近一秒，小图现下也要几百毫秒，等点下去再做，卡片离场后会干等 */
+    function prepareReplay(card) {
+        let done = false;
+        return () => {
+            if (done || disposed) return;
+            done = true;
+            const box = el(doc, 'div');
+            box.append(ghostFace(card, 'front'), ghostFace(card, 'back'));
+            void imagesReady(box);
+            if (introTierOf(card) === 'fast') void warmIntroGl(introFastStyle?.() ?? peekFastAct(win));
+        };
+    }
+
+    /**
+     * 重新入册：检视里的卡离场之后，把它的入册动画原样再演一遍。只是重看，不改列表，也不动「已入册」的记录。
+     * @returns {Promise<boolean>} 播完为 true；书在中途被销毁为 false
+     */
+    function replayIntro(appid) {
+        hidden.add(appid);
+        for (const slot of book.querySelectorAll('.ac-slot[data-index]')) {
+            if (list[Number(slot.dataset.index)]?.appid === appid) slot.setAttribute('data-incoming', '');
+        }
+        const recover = () => {
+            hidden.clear();
+            rebuild();
+        };
+        return perform(() => runReplay(appid), recover).then((done) => {
+            const index = done && !disposed ? list.findIndex((card) => card.appid === appid) : -1;
+            const idle = !doc.activeElement || doc.activeElement === doc.body;
+            // 焦点还给刚插回去的卡，键盘可以接着操作
+            if (index >= 0 && idle) [...book.querySelectorAll(`.ac-card[data-index="${index}"]`)].find((node) => node.tabIndex === 0)?.focus({ preventScroll: true });
+            return done;
+        });
+    }
+
+    /** 入册、翻新和重新入册共用：等翻页停下再开演，演出期间书页不接收指针，演完了再处理排在后面的重排 */
     function perform(run, recover) {
         cancelInspection();
-        return new Promise((resolve) => {
+        // 上一场还没演完（比如正在重新入册，又来了新卡）：排在它后面
+        if (finishIntro) return onStage.then(() => perform(run, recover));
+        onStage = new Promise((resolve) => {
             const settle = (done) => {
                 if (finishIntro !== settle) return;
                 finishIntro = null;
                 introducing = false;
                 delete book.dataset.intro;
+                // 刚放行的卡马上就能点、能抽出来，不用等下一次翻页
+                if (!disposed) syncCardFocus();
                 resolve(done);
             };
             const start = () => {
@@ -3467,6 +3547,7 @@ export function createBook(container, { cards, owner = {}, perPage: requestedPer
             finishIntro = settle;
             start();
         });
+        return onStage;
     }
 
     const api = {

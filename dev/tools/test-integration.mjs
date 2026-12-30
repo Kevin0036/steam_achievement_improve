@@ -988,4 +988,5 @@ if (failures > 0) {
     console.error(`✘ ${failures} / ${checks} 项失败`);
     process.exit(1);
 }
+store.dispose(); // 册子关上，自动重试解锁率的定时器才会停
 console.log(`✔ ${checks} 项断言全部通过`);

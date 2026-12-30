@@ -9,7 +9,8 @@
  *   3. 压低饱和度与亮度，保证金色标题、青柠色「完美通关」在上面都清楚，
  *      也让 77 张卡放在一起时整体是统一的深色调，不会花。
  *
- * 结果按 appid 缓存在 localStorage（同一张封面，颜色不会变）。
+ * 结果按 appid 缓存在 localStorage（同一张封面，颜色不会变）。只长期留自己收藏册里的，
+ * 借阅室里翻过的别人的卡，下次打开自己的册子时清掉（pruneTones）；好友快报只取色、不存（sampleTone）。
  * 取样失败（跨域、404、解码失败）时返回 null，调用方用默认底色。
  */
 
@@ -163,6 +164,22 @@ export async function getTone(doc, appid, urls, visibleRatio = 1.3) {
         }
     }
     return null;
+}
+
+/** 只取色，不写缓存。取不到是 null */
+export function sampleTone(doc, url, visibleRatio) {
+    return sample(doc, url, visibleRatio).catch(() => null);
+}
+
+/** 只留这些游戏的底色，别的清掉。@returns {number} 清掉几条 */
+export function pruneTones(appids) {
+    const store = readStore();
+    const own = new Set(appids.map(String));
+    const strangers = Object.keys(store).filter((key) => !own.has(key.split('|')[0]));
+    if (!own.size || !strangers.length) return 0;
+    for (const key of strangers) delete store[key];
+    writeStore();
+    return strangers.length;
 }
 
 /** 只查缓存、不采样：书签翻阅时飞过的页用这个，采样要在主线程解码图片 */

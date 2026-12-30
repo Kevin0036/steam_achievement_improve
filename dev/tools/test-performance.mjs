@@ -148,7 +148,9 @@ test('partial rarity is saved without a date and does not refetch on reopen', as
     store.dispose(); await loaded();
     assert.equal(globalCalls.length, 1); assert.equal(store.getState().cards[0].rare, 1);
     assert.equal(store.getState().cards[0].completedAt, null);
-    assert.ok(cache.readFailures().get('rarity:1001').retryAt - Date.now() > 6 * 86400000);
+    // 缺一部分时隔几小时再问，不再一等 7 天
+    const wait = cache.readFailures().get('rarity:1001').retryAt - Date.now();
+    assert.ok(wait > 5 * 3600000 && wait <= 6 * 3600000);
 });
 
 test('changed achievement total invalidates cooldown', async () => {

@@ -37,6 +37,15 @@ export const COVER_STYLES = Object.freeze([
     { id: 'wall', name: '海报墙' },
     { id: 'foil', name: '烫金纹章' },
 ]);
+
+/** 卡面上的时长：Steam 的总时长，还是打满那一刻的时长（cleartime.js）。插件设置里存的是中文名 */
+export const HOURS_DEFAULT = 'total';
+export const HOURS_STYLES = Object.freeze([
+    { id: 'total', name: '总时长' },
+    { id: 'clear', name: '全成就时长' },
+]);
+const normalizeHours = (value) => HOURS_STYLES.find((item) => item.id === value || item.name === value)?.id ?? HOURS_DEFAULT;
+
 const normalizeCover = (value) => (COVER_STYLES.some((item) => item.id === value) ? value : COVER_DEFAULT);
 
 const normalizeAlbum = (value) => (ALBUM_STYLES.some((item) => item.id === value) ? value : ALBUM_DEFAULT);
@@ -74,10 +83,11 @@ export function readReading() {
     const target = normalizeTarget(saved.target ?? getThemeOption('年度目标款数', TARGET_DEFAULT));
     const album = normalizeAlbum(saved.album ?? getThemeOption('册子风格', ALBUM_DEFAULT));
     const cover = normalizeCover(saved.cover ?? getThemeOption('封面样式', COVER_DEFAULT));
+    const hours = normalizeHours(saved.hours ?? getThemeOption('卡面时长', HOURS_DEFAULT));
     const introSound = asBool(saved.introSound) ?? asBool(getThemeOption('入册音效', '开启')) ?? true;
     const badgeLine = asBool(saved.badgeLine) ?? asBool(getThemeOption('徽章立体内线', '开启')) ?? true;
     const customCovers = asBool(saved.customCovers) ?? asBool(getThemeOption('使用库中自定义封面', '开启')) ?? true;
-    return { tabs, tree, target, album, cover, introSound, badgeLine, customCovers };
+    return { tabs, tree, target, album, cover, hours, introSound, badgeLine, customCovers };
 }
 
 /**
@@ -100,6 +110,7 @@ export function writeReading(patch) {
         target: patch.target === undefined ? current.target : normalizeTarget(patch.target, current.target),
         album: patch.album === undefined ? current.album : normalizeAlbum(patch.album),
         cover: patch.cover === undefined ? current.cover : normalizeCover(patch.cover),
+        hours: patch.hours === undefined ? current.hours : normalizeHours(patch.hours),
         introSound: asBool(patch.introSound) ?? current.introSound,
         badgeLine: asBool(patch.badgeLine) ?? current.badgeLine,
         customCovers: asBool(patch.customCovers) ?? current.customCovers,

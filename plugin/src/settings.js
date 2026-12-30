@@ -12,6 +12,7 @@ export const OPTIONS = {
     stats: '扉页统计',
     album: '册子风格',
     cover: '封面样式',
+    hours: '卡面时长',
     yearPages: '年份特殊页',
     yearIndex: '书口年份索引',
     yearTree: '年度之树',
@@ -21,12 +22,15 @@ export const OPTIONS = {
     customCovers: '使用库中自定义封面',
     dates: '成就卡包：读取完成日期',
     bottomPets: '底部栏像素桌宠',
+    friendPets: '好友宠物串门',
+    friendNews: '好友新卡快报',
 };
 
 const BINDING_DEFAULT = '顺序入册';
 /** 这里不能 import reading.js：mode.js 要在任何 ac 模块加载前接好 provider。款式表以 reading.js 为准 */
 const ALBUM_IDS = ['grid', 'dots', 'astral', 'velvet'];
 const COVER_IDS = ['wall', 'foil'];
+const HOURS_IDS = ['total', 'clear'];
 
 export const DEFAULTS = {
     [OPTIONS.perPage]: '1',
@@ -34,6 +38,7 @@ export const DEFAULTS = {
     [OPTIONS.stats]: '开启',
     [OPTIONS.album]: 'grid',
     [OPTIONS.cover]: 'wall',
+    [OPTIONS.hours]: 'total',
     [OPTIONS.yearPages]: '开启',
     [OPTIONS.yearIndex]: '开启',
     [OPTIONS.yearTree]: '关闭',
@@ -43,6 +48,8 @@ export const DEFAULTS = {
     [OPTIONS.customCovers]: '开启',
     [OPTIONS.dates]: 'yes',
     [OPTIONS.bottomPets]: '开启',
+    [OPTIONS.friendPets]: '开启',
+    [OPTIONS.friendNews]: '开启',
 };
 
 /** 年度目标：5～50、步长 5 */
@@ -83,6 +90,7 @@ export function readOptions() {
     if (![ '开启', '关闭' ].includes(merged[OPTIONS.stats])) merged[OPTIONS.stats] = '开启';
     if (!ALBUM_IDS.includes(merged[OPTIONS.album])) merged[OPTIONS.album] = 'grid';
     if (!COVER_IDS.includes(merged[OPTIONS.cover])) merged[OPTIONS.cover] = 'wall';
+    if (!HOURS_IDS.includes(merged[OPTIONS.hours])) merged[OPTIONS.hours] = 'total';
     if (![ '开启', '关闭' ].includes(merged[OPTIONS.yearPages])) merged[OPTIONS.yearPages] = '开启';
     if (![ '开启', '关闭' ].includes(merged[OPTIONS.yearIndex])) merged[OPTIONS.yearIndex] = '开启';
     if (![ '开启', '关闭' ].includes(merged[OPTIONS.yearTree])) merged[OPTIONS.yearTree] = '关闭';
@@ -91,7 +99,9 @@ export function readOptions() {
     if (![ '开启', '关闭' ].includes(merged[OPTIONS.badgeLine])) merged[OPTIONS.badgeLine] = '开启';
     if (![ '开启', '关闭' ].includes(merged[OPTIONS.customCovers])) merged[OPTIONS.customCovers] = '开启';
     if (![ 'yes', 'no' ].includes(merged[OPTIONS.dates])) merged[OPTIONS.dates] = 'yes';
-    if (![ '开启', '关闭' ].includes(merged[OPTIONS.bottomPets])) merged[OPTIONS.bottomPets] = '开启';
+    for (const key of [OPTIONS.bottomPets, OPTIONS.friendPets, OPTIONS.friendNews]) {
+        if (![ '开启', '关闭' ].includes(merged[key])) merged[key] = '开启';
+    }
 
     // 1.1.1 起默认改为「顺序入册」。旧存档分不清「用户真的选过最新优先」还是
     // 只是被默认值顺带写进去的，所以第一次升级读取时统一按新默认，之后照常保存用户选择。

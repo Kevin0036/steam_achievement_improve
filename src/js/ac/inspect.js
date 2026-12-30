@@ -6,6 +6,7 @@ import { addRim } from './cardrim.js';
 const SLIDE = 320;
 const DURATION = 700;
 const SETTLE = 260; // 放回之前先转正；ready 才有的装饰（插画放大、镭射、影子）同时退掉，见 book.css
+const LEAVE = 520; // 重新入册：从端详位离场
 const clamp = (x, limit) => Math.max(-limit, Math.min(limit, x));
 // 松手后不回到正对读者，留一点侧身：厚边和纵深一直看得见
 const REST = { pitch: 8, yaw: 24 };
@@ -52,7 +53,11 @@ export function watchPull(event, open) {
     return stop;
 }
 
-export function inspectCard({ book, source, card, owner, applyTone, reduceMotion, onExit }) {
+/**
+ * @param {{exit:'up'|'down'|'center', prepare:() => void, start:() => void}|null} [options.replay] 给了才有「重新入册」：
+ *   exit 是卡片离场的方向；prepare 在卡片停稳后（或指针移到按钮上时）调用，可能不止一次；start 在卡片离场、检视收起之后调用
+ */
+export function inspectCard({ book, source, card, owner, applyTone, reduceMotion, onExit, replay = null }) {
     const doc = book.ownerDocument;
     const win = doc.defaultView;
     const slot = source.closest('.ac-slot');
@@ -124,6 +129,14 @@ export function inspectCard({ book, source, card, owner, applyTone, reduceMotion
     close.textContent = STR.inspect.close;
     close.title = STR.inspect.close + ' · Escape';
     close.setAttribute('aria-keyshortcuts', 'Escape');
+    const again = replay && !reduceMotion?.matches ? make('ac-inspect__replay', 'button') : null;
+    if (again) {
+        again.type = 'button';
+        again.textContent = STR.inspect.replay;
+        again.title = STR.inspect.replay + ' · R';
+        again.setAttribute('aria-keyshortcuts', 'R');
+        controls.append(again);
+    }
     controls.append(close);
     root.append(veil, stage, controls);
     root.dataset.phase = 'opening';
@@ -137,6 +150,7 @@ export function inspectCard({ book, source, card, owner, applyTone, reduceMotion
     let drag = null;
     let animations = [];
     let disposed = false;
+    let idle = 0;
     let resize;
     const turn = spring(original);
     const pitch = spring(0);
@@ -251,6 +265,7 @@ export function inspectCard({ book, source, card, owner, applyTone, reduceMotion
         controller.abort();
         resize?.disconnect();
         win.cancelAnimationFrame(frame);
+        win.clearTimeout(idle);
         cancelAnimations();
         source.style.removeProperty('visibility');
         delete slot.dataset.inspecting;
@@ -270,6 +285,8 @@ export function inspectCard({ book, source, card, owner, applyTone, reduceMotion
         cancelAnimations();
         root.dataset.phase = 'ready';
         hover(false);
+        // 等回正的弹簧停下来再备，不和它抢这几帧
+        if (again) idle = win.setTimeout(() => replay.prepare(), 700);
     }
 
     // 袋口前，两张卡严格共用一条位移曲线。出袋后才解除静态半平面，抬升到中央。
@@ -316,8 +333,54 @@ export function inspectCard({ book, source, card, owner, applyTone, reduceMotion
             else ready();
         };
     }
+    /**
+     * 重新入册：卡从端详位离场，去的正是它那一档开场时出来的地方，接下来的入册像是同一个动作的后半程。
+     * 标准档背面朝上缩回书中央，厚重档背面朝上沉到书下沿外（等卡套托上来），闪电和火焰抛到书上方再落下来。
+     */
+    function leave() {
+        if (!again || disposed || drag || root.dataset.phase !== 'ready' || reduceMotion?.matches) return;
+        root.dataset.phase = 'leaving';
+        replay.prepare();
+        win.cancelAnimationFrame(frame);
+        for (const node of cards) node.removeAttribute('data-hover');
+        const base = replay.exit === 'up' ? 0 : 180;
+        const from = [turn.value, pitch.value, yaw.value];
+        const to = base + Math.round((turn.value + yaw.value - base) / 360) * 360;
+        const startedAt = win.performance.now();
+        const settle = (now) => {
+            const t = Math.min(1, Math.max(0, (now - startedAt) / (LEAVE * 0.8)));
+            const left = 1 - t * t * (3 - 2 * t);
+            turn.value = to + (from[0] - to) * left;
+            pitch.value = from[1] * left;
+            yaw.value = from[2] * left;
+            render();
+            frame = t < 1 ? win.requestAnimationFrame(settle) : 0;
+        };
+        frame = win.requestAnimationFrame(settle);
+        const away = box.height / 2 + height * 0.62;
+        const frames = replay.exit === 'center'
+            ? [
+                  { transform: `translate(${dx}px, ${dy}px) rotate(0deg) scale(1)`, opacity: 1, easing: 'cubic-bezier(.6,0,.8,.4)' },
+                  { opacity: 1, offset: 0.62 },
+                  // 和标准档开场的第一帧同一个姿态，见 book.js startOrigin
+                  { transform: `translate(${dx}px, ${dy + rect.height * 0.16}px) rotate(-7deg) scale(${0.66 / scale})`, opacity: 0 },
+              ]
+            : [
+                  { transform: pose(dx, dy, 1), opacity: 1, easing: 'cubic-bezier(.3,0,.5,1)' },
+                  // 先往反方向让一小步，再甩出去
+                  { transform: pose(dx, dy + (replay.exit === 'up' ? 0.03 : -0.03) * height, 0.985), offset: 0.3, easing: 'cubic-bezier(.6,0,.85,.45)' },
+                  { opacity: 1, offset: 0.8 },
+                  { transform: pose(dx, dy + (replay.exit === 'up' ? -away : away), 0.9), opacity: 0 },
+              ];
+        animate(veil, [{ opacity: 1 }, { opacity: 0 }], LEAVE);
+        animate(mover, frames, LEAVE).onfinish = () => {
+            if (disposed) return;
+            finish();
+            replay.start();
+        };
+    }
     function putBack() {
-        if (disposed || root.dataset.phase === 'closing') return;
+        if (disposed || ['closing', 'leaving'].includes(root.dataset.phase)) return;
         const opening = root.dataset.phase === 'opening';
         root.dataset.phase = 'closing';
         win.cancelAnimationFrame(frame);
@@ -355,6 +418,10 @@ export function inspectCard({ book, source, card, owner, applyTone, reduceMotion
         if (e.target === book.parentElement) putBack();
     });
     listen(close, 'click', putBack);
+    if (again) {
+        listen(again, 'click', leave);
+        listen(again, 'pointerenter', () => replay.prepare());
+    }
     listen(root, 'click', e => {
         e.stopPropagation();
         if (e.target === root || e.target === veil || e.target === stage) putBack();
@@ -363,11 +430,12 @@ export function inspectCard({ book, source, card, owner, applyTone, reduceMotion
     listen(win, 'keydown', e => {
         if (e.altKey || e.ctrlKey || e.metaKey || e.isComposing) return;
         const key = e.key.toLowerCase();
-        if (!['escape', 'f', 'tab'].includes(key)) return;
+        if (!['escape', 'f', 'tab'].includes(key) && !(key === 'r' && again)) return;
         e.preventDefault();
         e.stopPropagation();
-        if (key === 'tab') close.focus({ preventScroll: true });
+        if (key === 'tab') (doc.activeElement === close && again ? again : close).focus({ preventScroll: true });
         else if (key === 'escape') putBack();
+        else if (key === 'r') !e.repeat && leave();
         else if (!e.repeat) flipOver();
     }, true);
     listen(root, 'dragstart', e => e.preventDefault());
@@ -376,7 +444,8 @@ export function inspectCard({ book, source, card, owner, applyTone, reduceMotion
         if (!reduceMotion.matches) return;
         win.cancelAnimationFrame(frame);
         frame = 0;
-        if (root.dataset.phase === 'closing') return finish(true);
+        if (['closing', 'leaving'].includes(root.dataset.phase)) return finish(true);
+        again?.remove(); // 减少动态效果时没有入册动画可看
         if (root.dataset.phase === 'opening') ready();
         pitch.value = yaw.value = pitch.speed = yaw.speed = turn.speed = 0;
         hover(false);

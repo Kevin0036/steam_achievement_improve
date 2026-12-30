@@ -1643,7 +1643,7 @@
         repeating-linear-gradient(118deg, transparent 0 17%, #ff8fb055 19%, #ffd86a88 21.5%, #8dffb088 24%, #6fd6ff88 26.5%, #b592ff55 29%, transparent 31% 40%);
 }
 
-/* 检视操作栏：位于卡片外底部，只保留放回按钮（360° 拖拽自由翻面） */
+/* 检视操作栏：位于卡片外底部，重新入册 + 放回（360° 拖拽自由翻面，不设翻面按钮） */
 .ac-inspect__controls {
     position: absolute;
     bottom: 2.2cqh;

@@ -1,0 +1,309 @@
+/* ============================================================================
+ * 成就收藏册 · 好友新卡快报
+ * ==========================================================================*/
+
+/* ── 信封 ──────────────────────────────────────────────────────────────── */
+
+.ac-mail {
+    position: absolute;
+    left: 0;
+    bottom: 0;
+    width: 60px;
+    height: 84px;
+    z-index: 20;
+    pointer-events: none;
+}
+
+.ac-mail[data-behind] {
+    clip-path: inset(-120px -20px 9px -20px);
+}
+
+.ac-mail::after {
+    content: "";
+    position: absolute;
+    left: 5px;
+    right: 5px;
+    bottom: 0;
+    height: 6px;
+    border-radius: 999px;
+    background: radial-gradient(50% 50% at 50% 50%, rgba(0, 0, 0, 0.42), rgba(0, 0, 0, 0.16) 58%, transparent);
+}
+
+.ac-mail[data-behind]::after {
+    opacity: 0;
+}
+
+.ac-mail__body {
+    position: absolute;
+    inset: 0;
+    z-index: 1;
+}
+
+.ac-mail__canvas {
+    position: absolute;
+    inset: 0;
+    width: 60px;
+    height: 84px;
+    image-rendering: pixelated;
+}
+
+/* 小卡只在信封口以上露出来，下半截被正面的口袋挡住 */
+.ac-mail__pocket {
+    position: absolute;
+    left: 15px;
+    top: 27px;
+    width: 30px;
+    height: 36px;
+    clip-path: polygon(-40px -60px, 70px -60px, 70px 24px, 42px 24px, 42px 51px, -12px 51px, -12px 24px, -40px 24px);
+}
+
+.ac-mail__mini {
+    position: absolute;
+    inset: 0;
+    width: 30px;
+    height: 36px;
+    visibility: hidden;
+    image-rendering: pixelated;
+}
+
+.ac-mail__hit {
+    position: absolute;
+    inset: 30px 0 0;
+    pointer-events: auto;
+    cursor: pointer;
+    -webkit-app-region: no-drag;
+}
+
+.ac-mail[data-behind] .ac-mail__hit {
+    pointer-events: none;
+}
+
+.ac-mail-plate {
+    --guest: #ffd98a;
+    bottom: 78px;
+    max-width: 320px;
+    padding-right: 16px;
+}
+
+.ac-mail-plate b {
+    overflow: visible;
+    white-space: normal;
+}
+
+.ac-mail-plate__stack {
+    display: flex;
+    flex: none;
+}
+
+.ac-mail-plate__stack img {
+    width: 30px;
+    height: 30px;
+    border-radius: 4px;
+    object-fit: cover;
+    box-shadow: 0 0 0 2px #1c212b;
+}
+
+.ac-mail-plate__stack img + img {
+    margin-left: -10px;
+}
+
+/* ── 摊开的卡 ──────────────────────────────────────────────────────────── */
+
+.ac-fnews {
+    position: fixed;
+    inset: 0;
+    z-index: 9000;
+    display: grid;
+    grid-template-rows: 1fr auto auto auto 1.25fr;
+    justify-items: center;
+    overflow: hidden;
+    outline: none;
+    color: #f3f5f8;
+    font-family: "Be Vietnam Pro", "Motiva Sans", "Microsoft YaHei UI", "PingFang SC", sans-serif;
+    -webkit-app-region: no-drag;
+}
+
+.ac-fnews__bg {
+    position: absolute;
+    inset: 0;
+    background:
+        radial-gradient(58% 62% at 50% 46%, rgba(52, 66, 96, 0.55), transparent 78%),
+        rgba(9, 11, 16, 0.92);
+    animation: ac-fnews-in 0.3s ease both;
+}
+
+.ac-fnews__title {
+    grid-row: 2;
+    position: relative;
+    margin: 0 24px 34px;
+    font-size: clamp(20px, 2.1vw, 28px);
+    font-weight: 600;
+    line-height: 1.35;
+    letter-spacing: 0.01em;
+    text-align: center;
+    text-wrap: balance;
+    animation: ac-fnews-rise 0.5s 0.16s cubic-bezier(0.2, 0.8, 0.2, 1) both;
+}
+
+.ac-fnews__fan {
+    grid-row: 3;
+    position: relative;
+    width: var(--w);
+    aspect-ratio: 5 / 7;
+}
+
+.ac-fnews__slot {
+    position: absolute;
+    inset: 0;
+    cursor: pointer;
+    transform-origin: 50% 60%;
+}
+
+.ac-fnews[data-ready] .ac-fnews__slot {
+    transition: transform 0.46s cubic-bezier(0.2, 0.8, 0.2, 1), opacity 0.3s ease;
+}
+
+.ac-fnews__slot[data-away] {
+    opacity: 0;
+    pointer-events: none;
+}
+
+.ac-fnews__slot[data-active],
+.ac-fnews__slot[data-active] .ac-card {
+    cursor: default;
+}
+
+/* 封面下好才淡入，之前露出下面虚化的底图 */
+.ac-fnews .ac-cf__art {
+    opacity: 0;
+    transition: opacity 0.36s ease;
+}
+
+.ac-fnews .ac-cf__art[data-shown] {
+    opacity: 1;
+}
+
+.ac-fnews__blur {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    animation: ac-fnews-in 0.24s ease both;
+}
+
+/* 旁边的卡压暗一点，不用滤镜 */
+.ac-fnews__dim {
+    position: absolute;
+    inset: 0;
+    border-radius: calc(var(--w) * 0.056);
+    background: #0b0e14;
+    opacity: 0.46;
+    pointer-events: none;
+    transition: opacity 0.3s ease;
+}
+
+.ac-fnews__slot:hover .ac-fnews__dim {
+    opacity: 0.2;
+}
+
+.ac-fnews__slot[data-active] .ac-fnews__dim {
+    opacity: 0;
+}
+
+.ac-fnews__slot:not([data-active]) .ac-cf__spark {
+    animation: none;
+}
+
+.ac-fnews__who {
+    grid-row: 4;
+    position: relative;
+    display: flex;
+    align-items: center;
+    gap: 14px;
+    margin-top: 34px;
+    padding: 8px 18px 8px 8px;
+    border: 0;
+    border-radius: 10px;
+    background: transparent;
+    color: inherit;
+    font: inherit;
+    text-align: left;
+    cursor: pointer;
+    animation: ac-fnews-rise 0.5s 0.5s cubic-bezier(0.2, 0.8, 0.2, 1) both;
+}
+
+.ac-fnews__who:hover,
+.ac-fnews__who:focus-visible {
+    background: rgba(255, 255, 255, 0.07);
+}
+
+.ac-fnews__who:focus-visible {
+    outline: 2px solid #8fb7ff;
+}
+
+.ac-fnews__who img {
+    width: 46px;
+    height: 46px;
+    border-radius: 6px;
+    object-fit: cover;
+    background: #2a313e;
+}
+
+.ac-fnews__who span {
+    display: grid;
+    gap: 2px;
+}
+
+.ac-fnews__who b {
+    font-size: 17px;
+    font-weight: 600;
+    line-height: 1.35;
+}
+
+.ac-fnews__who small {
+    grid-area: 2 / 1;
+    color: #a9b2c2;
+    font-size: 13px;
+    line-height: 1.45;
+    transition: opacity 0.14s ease;
+}
+
+.ac-fnews__who .ac-fnews__hint,
+.ac-fnews__who:hover small,
+.ac-fnews__who:focus-visible small {
+    opacity: 0;
+}
+
+.ac-fnews__who:hover .ac-fnews__hint,
+.ac-fnews__who:focus-visible .ac-fnews__hint {
+    opacity: 1;
+}
+
+.ac-fnews[data-closing] {
+    pointer-events: none;
+}
+
+.ac-fnews[data-closing] .ac-fnews__bg,
+.ac-fnews[data-closing] .ac-fnews__title,
+.ac-fnews[data-closing] .ac-fnews__who {
+    animation: none;
+    opacity: 0;
+    transition: opacity 0.34s ease;
+}
+
+@keyframes ac-fnews-in {
+    from { opacity: 0; }
+}
+
+@keyframes ac-fnews-rise {
+    from { opacity: 0; transform: translateY(10px); }
+}
+
+@media (max-height: 620px) {
+    .ac-fnews__title { margin-bottom: 20px; }
+    .ac-fnews__who { margin-top: 18px; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .ac-fnews * { animation: none !important; transition: none !important; }
+}

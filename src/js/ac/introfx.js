@@ -30,20 +30,25 @@ let lastFastAct = null; // 存储不可用时的内存兜底
  * 上一次是什么存在本机，重开 Steam 也接着轮。
  */
 export function nextFastAct(win) {
+    const next = peekFastAct(win);
+    lastFastAct = next;
+    try {
+        win.localStorage.setItem(FAST_ACT_KEY, next);
+    } catch {
+        // 存储不可用，记在内存里
+    }
+    return next;
+}
+
+/** 下一次轮到哪个，只看不记 */
+export function peekFastAct(win) {
     let last = lastFastAct;
     try {
         last = win.localStorage.getItem(FAST_ACT_KEY) ?? last;
     } catch {
         // 存储不可用，这一次用内存里的记录
     }
-    const next = last === 'lightning' ? 'fire' : 'lightning';
-    lastFastAct = next;
-    try {
-        win.localStorage.setItem(FAST_ACT_KEY, next);
-    } catch {
-        // 同上
-    }
-    return next;
+    return last === 'lightning' ? 'fire' : 'lightning';
 }
 
 /** 时长未知时走标准档：宁可普通一点，也不要给它一个不属于它的演出 */
@@ -749,7 +754,7 @@ function createMotes(doc, play, u, { count, delay, spreadX, startY, rise, durati
  * 然后一边落向纸面一边对准侧开袋口，带着速度平推进膜（袋口接缝固定，≥420ms），落底轻回弹。
  */
 export function playHeavyIntro(env) {
-    const { doc, book, play, pose, mover, shadow, flipper, sheen, veil, burst, addExtra, startOrigin, scheduleInsert, slot, target, size, cx, cy, u } = env;
+    const { doc, book, play, pose, mover, shadow, flipper, sheen, veil, burst, addExtra, startOrigin, scheduleInsert, slot, cx, cy, u } = env;
     const { appear, flip, admire, slide, settle } = HEAVY;
     const flipAt = appear;
     const revealAt = flipAt + flip * 0.5;
@@ -786,6 +791,8 @@ export function playHeavyIntro(env) {
     });
     book.append(motes);
     addExtra(motes);
+    // 金粉只陪着端详：卡片往卡槽走时淡掉，插进膜里以后旁边不留粒子
+    play(motes, [{ opacity: 1 }, { opacity: 0 }], { delay: flyAt, duration: insertAt - flyAt, easing: 'ease-in', fill: 'both' });
 
     play(veil, [{ opacity: 0 }, { opacity: 1, offset: at(appear) }, { opacity: 1, offset: at(flyAt + (insertAt - flyAt) * 0.4) }, { opacity: 0, offset: at(insertAt) }, { opacity: 0 }], {
         duration: end,
@@ -833,20 +840,8 @@ export function playHeavyIntro(env) {
     play(sheen.firstChild, glint, { duration: 1050, delay: flipAt + flip * 0.72, easing: 'cubic-bezier(.3,.1,.3,1)' });
     play(sheen.firstChild, glint, { duration: 1100, delay: shownAt + admire * 0.42, easing: 'cubic-bezier(.3,.1,.3,1)', fill: 'none' });
 
-    // 落定：书被卡推得横着一让再回来，卡沿那一侧扬起一点微尘
+    // 落定：书被卡推得横着一让再回来
     seatNudge(play, book, { dir: ins.dir, u, landAt, amount: 0.5, duration: 520 });
-    const dust = createMotes(doc, play, u, {
-        count: 14,
-        delay: landAt - 40,
-        spreadX: slot.width * 0.09,
-        startY: 0,
-        rise: 9 * u,
-        duration: 900,
-    });
-    dust.style.left = `${target.x + ins.dir * slot.width * 0.5}px`;
-    dust.style.top = `${target.y + slot.height * 0.3}px`;
-    book.append(dust);
-    addExtra(dust);
 
     return play(
         mover,

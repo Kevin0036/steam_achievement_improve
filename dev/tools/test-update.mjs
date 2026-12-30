@@ -344,6 +344,36 @@ async function loadBackend(version = '1.2.1') {
     return engine;
 }
 
+test('日志超过 512 KB 只留最后 64 KB，从整行开始；没超过的不动；写不进去也不影响启动', { skip: !wasmoon }, async () => {
+    const engine = await loadBackend();
+    try {
+        const result = await engine.doString(`
+            local fs = require("fs")
+            fs.create_directories = function() return true end
+            fs.remove_all = function() end
+            local path = "/mil/logs/AchievementCollection_log.log"
+            local function boot(size)
+                local line = string.rep("旧", 33) .. "\\n"
+                files[path] = string.rep(line, math.floor(size / #line)) .. "最后一行\\n"
+                local before = #files[path]
+                logs = {}
+                backend.on_load()
+                return before, #files[path], files[path]:sub(1, 3) == "旧", files[path]:find("最后一行", 1, true) ~= nil, logs[#logs]
+            end
+            local b1, a1, whole, last = boot(4 * 1024 * 1024)
+            local b2, a2 = boot(300 * 1024)
+            writeFails[path] = true
+            local b3, a3, _, _, tail = boot(2 * 1024 * 1024)
+            files[path] = nil
+            backend.on_load()
+            return table.concat({ tostring(a1 <= 64 * 1024 and a1 > 60 * 1024), tostring(whole), tostring(last), tostring(a2 == b2), tostring(a3 == b3), tostring(tail ~= nil) }, " ")
+        `);
+        assert.equal(result, 'true true true true true true');
+    } finally {
+        engine.global.close();
+    }
+});
+
 test('展柜重复补注册只记一次成功，失败仍告警，卸载释放钩子', { skip: !wasmoon }, async () => {
     const engine = await loadBackend();
     try {

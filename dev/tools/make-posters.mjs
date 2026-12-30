@@ -18,7 +18,8 @@ const { chromium } = require(process.env.AC_PLAYWRIGHT_MODULE ?? 'playwright');
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const ASSETS = process.env.AC_POSTER_ASSETS ?? path.join(tmpdir(), 'ac-posters');
 const [mode = 'community', target] = process.argv.slice(2);
-const VERSION = 'v1.3.0';
+/** 社区帖一版一套：只排 post 是这一版的 */
+const VERSION = process.env.AC_POSTER_VERSION ?? 'v1.3.1';
 const names = readdirSync(ASSETS);
 
 const asset = (name) => pathToFileURL(path.join(ASSETS, name)).href;
@@ -48,21 +49,21 @@ const POSTERS = [
         },
     },
     {
-        id: 'covers', accent: '#f2cf86', glow: '#8a5a1c', tag: 'COVER & BACK',
+        id: 'covers', post: 'v1.3.0', accent: '#f2cf86', glow: '#8a5a1c', tag: 'COVER & BACK',
         zh: ['册子有', '封面了', '打开先看到封面，翻开自动回到上次那一页。封底记着整本的合计。', '海报墙', '你的全成就游戏拼成一面墙', '烫金纹章', '四款册子各一套，设置里随时换'],
         en: ['A real ', 'cover', 'Opens on the cover, then flips back to where you left off. Totals live on the back.', 'Poster wall', 'Built from your own perfect games', 'Gilded crest', 'One design for each of the four albums'],
         body: (t) => `<div class="row" style="gap:44px"><div><div class="row" style="gap:28px">${img(asset('cover-wall.png'), 'height:700px', 'book')}${img(asset('back-wall.png'), 'height:700px', 'book')}</div>${cap(t[3], t[4])}</div>
             <div><div class="grid" style="grid-template-columns:auto auto;gap:24px">${['grid', 'dots', 'astral', 'velvet'].map((a) => img(asset(`cover-foil-${a}.png`), 'height:338px', 'book')).join('')}</div>${cap(t[5], t[6])}</div></div>`,
     },
     {
-        id: 'inspect', accent: '#8fdcff', glow: '#1c5a94', tag: 'POCKET & CARD',
+        id: 'inspect', post: 'v1.3.0', accent: '#8fdcff', glow: '#1c5a94', tag: 'POCKET & CARD',
         zh: ['透明卡袋 · ', '抽出来看', '卡片插在一层透明膜里。按住左键拖出来，转一转能看到鎏金的边。', '透明卡袋', '侧边留了取卡口', '鎏金边', '左右拖着转，按 F 翻面'],
         en: ['Clear sleeves, ', 'real cards', 'Cards sit behind a clear film. Drag one out and turn it to see the gilded edge.', 'Clear sleeve', 'With a thumb notch on the side', 'Gilded edge', 'Drag to turn it, press F to flip'],
         body: (t) => `<div class="row" style="gap:36px;align-items:flex-end"><div>${img(asset('book-grid.png'), 'width:1010px;margin:0 0 22px -14px')}${cap(t[3], t[4])}</div>
             <div><div class="row" style="gap:0;height:760px;align-items:center"><div class="cut" style="width:350px;height:730px;background-image:url(${asset('inspect-edge.png')});background-size:${4800 * 0.335}px;background-position:${-1896 * 0.335 + 4}px ${-307 * 0.335 + 9}px"></div><div class="cut" style="width:380px;height:560px;background-image:url(${asset('inspect-back.png')});background-size:${4800 * 0.255}px;background-position:${-1710 * 0.255 + 8}px ${-367 * 0.255 + 12}px"></div></div>${cap(t[5], t[6])}</div></div>`,
     },
     {
-        id: 'intro', accent: '#ffb35c', glow: '#8a3216', tag: 'NEW CARD', only: 'community',
+        id: 'intro', accent: '#ffb35c', glow: '#8a3216', tag: 'NEW CARD', only: 'community', post: 'v1.3.0',
         zh: ['新卡入册 · ', '火与电', '15 小时以内打满的游戏，两种演出轮流上场。', '火焰', '从卡槽底下烧上去，卡片从火里露出来', '闪电', '一道电劈下来，电流沿着边框走'],
         en: ['New cards, ', 'fire & lightning', 'Games perfected within 15 hours take turns between two entrances.', 'Fire', 'Burns up from the slot and reveals the card', 'Lightning', 'One strike, then current runs along the frame'],
         body: (t) => {
@@ -71,7 +72,7 @@ const POSTERS = [
         },
     },
     {
-        id: 'print', accent: '#86e3c3', glow: '#14614f', tag: 'PRINT READY',
+        id: 'print', post: 'v1.3.0', accent: '#86e3c3', glow: '#14614f', tag: 'PRINT READY',
         zh: ['封面封底 · ', '也能印', '300 DPI，四周留 3 mm 出血。烫金封面另外配一张透明底的烫金层。', '封面与封底', '跟着你现在用的册子和封面走', '烫金层', '透明 PNG，和封面按同尺寸对齐'],
         en: ['Print the ', 'covers too', '300 DPI with 3 mm bleed. Gilded covers come with a separate transparent foil layer.', 'Front and back', 'Matches the album and cover you are using', 'Foil layer', 'Transparent PNG, aligned to the cover'],
         body: (t) => {
@@ -80,9 +81,32 @@ const POSTERS = [
         },
     },
     {
-        id: 'guide', accent: '#c3a8ff', glow: '#4a2f96', tag: 'HANDS-ON GUIDE', only: 'community',
+        id: 'guide', accent: '#c3a8ff', glow: '#4a2f96', tag: 'HANDS-ON GUIDE', only: 'community', post: 'v1.3.0',
         zh: ['新手引导 · ', '边玩边学', '一只指针在书上演给你看，照着做就盖一枚章，从封面玩到封底。'],
         body: () => `<div class="screen" style="background-image:url(${asset('guide.png')})"></div>`,
+    },
+    {
+        id: 'visit', accent: '#ffafc8', glow: '#8c2f58', tag: 'FRIENDS DROP BY', only: 'community', post: 'v1.3.1',
+        zh: ['好友', '来串门了', '好友开始玩游戏，TA 的小动物就会跑进底栏，头上顶着正在玩的那一款。', '六种小动物', '每位好友固定是其中一种，毛色取自 TA 的头像'],
+        body: (t) => `<div class="stage">${img(asset('visit.png'), 'width:100%')}</div>
+            <div class="zoo">${JSON.parse(readFileSync(path.join(ASSETS, 'species.json'), 'utf8')).map(([id]) => `<i style="background-image:url(${asset(`species-${id}.png`)})"></i>`).join('')}<div><b>${t[3]}</b><span>${t[4]}</span></div></div>`,
+    },
+    {
+        id: 'plays', accent: '#ffd36b', glow: '#7d5a10', tag: 'PLAY TOGETHER', only: 'community', post: 'v1.3.1',
+        zh: ['来了就', '一起玩', '打完招呼，你的三只桌宠会自己找客人玩。把桌宠拎到客人旁边放下，马上就开始。'],
+        body: () => `<div class="tiles">${[['highFive', 787, 202, '击掌'], ['ball', 1495, 180, '传球'], ['chase', 1364, 338, '你追我赶'], ['cheer', 1986, 205, '看 TA 在玩什么'], ['snack', 1470, 201, '分零食'], ['doze', 4577, 245, '一起打盹']]
+            .map(([id, ms, center, name]) => `<div><div class="tile" style="background-image:url(${frame(`play_${id}`, ms)});background-position:${Math.round(280 - center * 2.3)}px 100%"></div><b>${name}</b></div>`).join('')}</div>`,
+    },
+    {
+        id: 'news', accent: '#ff9d8c', glow: '#8c332a', tag: 'WEEKLY NEWS', only: 'community', post: 'v1.3.1',
+        zh: ['好友的', '新卡快报', '每周一封，告诉你最近 7 天有谁打满了新游戏。', '底栏收到一封信', '点一下就拆开', '好友这周的新卡', '点好友的名字可以去聊聊'],
+        body: (t) => `<div class="row" style="gap:28px;align-items:flex-end"><div><div class="stage" style="width:624px;margin-bottom:96px">${img(asset('news-mail.png'), 'width:100%')}</div>${cap(t[3], t[4])}</div>
+            <div><div class="cut" style="width:1076px;height:716px;background-image:url(${asset('news-fan.png')});background-size:${1600 * 1.13}px;background-position:${538 - 800 * 1.13}px ${-168 * 1.13}px"></div>${cap(t[5], t[6])}</div></div>`,
+    },
+    {
+        id: 'hours', accent: '#8fdcff', glow: '#1c5a94', tag: 'TIME TO 100%', only: 'community', post: 'v1.3.1',
+        zh: ['打满那一刻，', '玩了多久', '设置里的「卡面时长」可以换成全成就时长。以前的旧卡会自动推算，不用手填。', '总时长', '打满以后又玩的也算在内', '全成就时长', '停在最后一个成就解锁时', '推不准的写「≤」', '意思是最多这么久'],
+        body: (t) => `<div class="row" style="justify-content:space-between">${['total', 'clear', 'upper'].map((name, i) => `<div><div class="hours" ${name === 'total' ? '' : 'data-on'}>${img(asset(`hours-${name}.png`), 'width:476px')}<u></u></div>${cap(t[3 + i * 2], t[4 + i * 2])}</div>`).join('')}</div>`,
     },
 ];
 
@@ -124,6 +148,15 @@ main .flow{display:flex;align-items:center;justify-content:space-between;height:
 .sheet.foil{background:#1b2531;box-shadow:0 0 0 2px rgba(255,255,255,.12),0 24px 56px rgba(0,0,0,.5)}
 .sheet i{position:absolute;inset:9px;outline:2px dashed rgba(255,255,255,.75)}
 .screen{width:1728px;height:800px;border-radius:18px;background-size:cover;background-position:50% 0;box-shadow:0 0 0 2px rgba(255,255,255,.14),0 30px 70px rgba(0,0,0,.55)}
+.stage{overflow:hidden;border-radius:18px;background:linear-gradient(180deg,rgba(255,255,255,.05),rgba(255,255,255,.02));box-shadow:0 0 0 2px rgba(255,255,255,.12),0 26px 60px rgba(0,0,0,.45)}
+.zoo{display:flex;align-items:center;margin-top:28px}
+.zoo i{width:180px;height:140px;margin-left:-10px;background:50% 100%/250px auto no-repeat;image-rendering:pixelated}
+.zoo div{margin-left:auto;text-align:right;white-space:nowrap}
+.zoo b{display:block;font-size:30px}.zoo span{display:block;margin-top:10px;font-size:23px;color:#a9b8cc}
+.tiles{display:grid;grid-template-columns:repeat(3,560px);gap:26px 24px}
+.tiles b{display:block;margin-top:16px;font-size:28px}
+.tile{height:300px;border-radius:18px;background-repeat:no-repeat;background-size:${460 * 2.3}px auto;background-color:rgba(255,255,255,.045);box-shadow:0 0 0 2px rgba(255,255,255,.12),0 20px 44px rgba(0,0,0,.4)}
+.hours{position:relative}.hours[data-on] u{position:absolute;left:65%;top:81.5%;width:27%;height:13%;border-radius:14px;box-shadow:0 0 0 4px ${poster.accent},0 0 40px 4px ${poster.accent}88}
 </style><header><i></i><b>${lang === 'zh' ? '成就收藏册' : 'Achievement Collection'}</b>${community ? `<em>${VERSION}</em>` : ''}<span>${poster.tag}</span>${community ? `<u>${String(page).padStart(2, '0')} / ${String(total).padStart(2, '0')}</u>` : ''}</header>
 <h1>${t[0]}<span>${t[1]}</span></h1><p>${t[2]}</p><main>${poster.body(t)}</main></html>`;
 }
@@ -132,7 +165,7 @@ const out = target ?? path.join(HERE, '..', '..', 'docs', 'images');
 mkdirSync(out, { recursive: true });
 const browser = await chromium.launch({ channel: 'msedge', headless: true });
 try {
-    const list = POSTERS.filter((p) => !p.only || p.only === mode);
+    const list = POSTERS.filter((p) => (!p.only || p.only === mode) && (mode !== 'community' || p.post === VERSION));
     const jobs = list.flatMap((poster, i) => (mode === 'community' ? ['zh'] : ['zh', 'en']).map((lang) => [poster, lang, i + 1]));
     await Promise.all(jobs.map(async ([poster, lang, n]) => {
         const stem = mode === 'community' ? `${String(n).padStart(2, '0')}-${poster.id}` : `show-${poster.id}${lang === 'en' ? '.en' : ''}`;

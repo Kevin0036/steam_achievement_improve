@@ -6,7 +6,7 @@
  */
 
 import { getThemeOption } from './env.js';
-import { ALBUM_STYLES, COVER_STYLES, readReading, TARGET_MAX, TARGET_MIN, TARGET_STEP, TREE_FEATURE, writeReading } from './reading.js';
+import { ALBUM_STYLES, COVER_STYLES, HOURS_STYLES, readReading, TARGET_MAX, TARGET_MIN, TARGET_STEP, TREE_FEATURE, writeReading } from './reading.js';
 import { copyText } from './clipboard.js';
 import { openAccountsDialog } from './accountsui.js';
 import { openHiddenCardsDialog } from './hiddencards.js';
@@ -22,7 +22,7 @@ function el(doc, tag, className, { text = null, attrs = null } = {}) {
     return node;
 }
 
-export function openReadingSettings(host, { onClose = null, diagnostics = null, onExtraScan = null } = {}) {
+export function openReadingSettings(host, { onClose = null, diagnostics = null, onExtraScan = null, onInfo = null } = {}) {
     const doc = host.ownerDocument;
     const win = doc.defaultView;
     const prefs = readReading();
@@ -133,6 +133,7 @@ export function openReadingSettings(host, { onClose = null, diagnostics = null, 
     rows.append(
         chipRow(STR.reading.albumLabel, STR.reading.albumDesc, ALBUM_STYLES, prefs.album, 'data-album-id', (album) => writeReading({ album })),
         chipRow(STR.reading.coverLabel, STR.reading.coverDesc, COVER_STYLES, prefs.cover, 'data-cover-id', (cover) => writeReading({ cover })),
+        chipRow(STR.reading.hoursLabel, STR.reading.hoursDesc, HOURS_STYLES, prefs.hours, 'data-hours-id', (hours) => writeReading({ hours })),
     );
 
     if (TREE_FEATURE) {
@@ -190,18 +191,18 @@ export function openReadingSettings(host, { onClose = null, diagnostics = null, 
         rows.append(targetRow);
     }
 
-    // 库外收录放在设置里：主页工具栏只留常用入口
-    if (typeof onExtraScan === 'function') {
-        const scan = el(doc, 'button', 'ac-set__done', {
-            text: STR.reading.extraButton,
-            attrs: { type: 'button' },
-        });
-        scan.addEventListener('click', () => {
+    // 补日期 / 时长、库外收录放在设置里：主页工具栏只留常用入口
+    const actionRow = (label, desc, text, run) => {
+        if (typeof run !== 'function') return;
+        const button = el(doc, 'button', 'ac-set__done', { text, attrs: { type: 'button' } });
+        button.addEventListener('click', () => {
             close();
-            onExtraScan();
+            run();
         });
-        rows.append(row(STR.reading.extraLabel, STR.reading.extraDesc, scan));
-    }
+        rows.append(row(label, desc, button));
+    };
+    actionRow(STR.reading.infoLabel, STR.reading.infoDesc, STR.reading.infoButton, onInfo);
+    actionRow(STR.reading.extraLabel, STR.reading.extraDesc, STR.reading.extraButton, onExtraScan);
 
     // 隐藏卡片管理：复用导出选卡面板的搜索与年份筛选
     const hiddenButton = el(doc, 'button', 'ac-set__done', {

@@ -13,6 +13,7 @@
 
 import pixelPets from './pixelpets.js';
 import bottomBarPetsCss from './bottombarpets.css';
+import { attachFriends } from './friends.js';
 import { OPTIONS, readOptions } from './settings.js';
 
 const STYLE_ID = 'ac-bottombar-pets-style';
@@ -93,6 +94,7 @@ function createDocController(doc) {
 
     let stage = null;
     let rig = null;
+    let friends = null;
     let barEl = null;
     let localEl = null;
     let barRo = null;
@@ -127,6 +129,12 @@ function createDocController(doc) {
     const destroyRig = () => {
         detachBarObserver();
         detachLocalObserver();
+        try {
+            friends?.dispose();
+        } catch {
+            /* 忽略 */
+        }
+        friends = null;
         try {
             rig?.dispose?.();
         } catch {
@@ -167,6 +175,7 @@ function createDocController(doc) {
         stage.style.display = 'none';
         try {
             rig?.park?.(true);
+            friends?.park();
         } catch {
             /* 忽略 */
         }
@@ -240,6 +249,7 @@ function createDocController(doc) {
             stage.style.left = `${left}px`;
             stage.style.width = `${width}px`;
             stage.style.bottom = `${bottom}px`;
+            friends?.relayout();
         }
 
         if (!rig) {
@@ -251,9 +261,15 @@ function createDocController(doc) {
                 console.warn('[成就收藏册 · 桌宠] 挂载失败', err);
                 rig = null;
             }
+            try {
+                if (rig) friends = attachFriends(doc, stage, rig);
+            } catch (err) {
+                console.warn('[成就收藏册 · 串门] 挂载失败', err);
+            }
         } else if (wasHidden) {
             try {
                 rig.resume?.();
+                friends?.resume();
             } catch {
                 /* 忽略 */
             }
@@ -324,6 +340,7 @@ function createDocController(doc) {
         if (disposed || !rig || !isEnabled()) return;
         try {
             rig.notify?.('aura-complete', {});
+            friends?.cheer();
         } catch {
             /* 忽略 */
         }

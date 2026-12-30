@@ -32,6 +32,8 @@ import {
     writeShareRecord,
 } from './share.js';
 import { getState, getVisibleCards } from './store.js';
+import { withClearTime } from './cleartime.js';
+import { readReading } from './reading.js';
 import { readYearSelections } from './cache.js';
 import { loadBadge, peekBadgeUrl } from './badges.js';
 import { copyText } from './clipboard.js';
@@ -572,7 +574,8 @@ export function openBorrowRoom({ doc, trigger = null, onClosed = null, onError =
         await warmBadgeArt(yearSelections);
         if (destroyed || closing) throw new Error('借阅室已关闭');
         const doc_ = buildSnapshot({
-            cards,
+            // 快照里只有一个时长字段：自己的册子显示哪种，借出去就是哪种
+            cards: readReading().hours === 'clear' ? cards.map(withClearTime) : cards,
             owner,
             album: readAlbumSettings(),
             yearSelections,

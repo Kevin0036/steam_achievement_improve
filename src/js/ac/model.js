@@ -438,7 +438,7 @@ export function applySetsToCard(card, sets) {
  */
 export function cardBeforeUpgrade(card, from = {}) {
     const pick = (key) => (Number.isFinite(from?.[key]) ? from[key] : card[key]);
-    return { ...card, allSets: false, rare: pick('rare'), common: pick('common'), total: pick('total'), playtimeMin: pick('playtimeMin') };
+    return { ...card, allSets: false, rare: pick('rare'), common: pick('common'), total: pick('total'), playtimeMin: pick('playtimeMin'), hoursKind: from?.hoursKind ?? card.hoursKind };
 }
 
 /**

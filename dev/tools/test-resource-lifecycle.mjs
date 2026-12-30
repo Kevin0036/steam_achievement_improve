@@ -45,7 +45,7 @@ test('封面候选去重、失败冷却、跨文档隔离和超时恢复', t => 
 test('同文档重入不叠加定时器，样式刷新独立于钩子修复，销毁后移除监听', async () => {
     const src = readFileSync(new URL('../../millennium/themes/AchievementCollection/plugin/src/index.js', import.meta.url), 'utf8');
     const window = new EventTarget();
-    let time = 0, ipc = 0, styles = 0, hooks = 0;
+    let time = 0, ipc = 0, styles = 0, hooks = 0, watching = 0, friends = 0, synced = 0;
     const timers = new Set();
     window.setInterval = fn => { timers.add(fn); return fn; };
     window.clearInterval = fn => timers.delete(fn);
@@ -56,11 +56,15 @@ test('同文档重入不叠加定时器，样式刷新独立于钩子修复，�
         waitForGlobal: async () => ({}), buildPanel: noop, syncShowcaseCovers: noop,
         refreshLibraryStyles: () => styles++, installLibraryWindowHook: () => hooks++,
         disposeBottomBarPets: noop, disposeLibraryStyles: noop,
+        installClearWatch: () => { watching++; return () => watching--; },
+        startFriends: () => { friends++; return () => friends--; }, syncFriends: () => synced++,
     };
     const evaluate = () => runInNewContext(src.replace(/^import .*$/gm, ''), { ...env });
     evaluate(); evaluate();
     await new Promise(resolve => setImmediate(resolve));
     assert.deepEqual([timers.size, ipc, styles, hooks], [1, 1, 1, 1]);
+    assert.equal(watching, 1, '重入只挂一份成就监听');
+    assert.equal(friends, 1, '重入只盯一份好友');
     for (const elapsed of [60000, 120000, 180000]) {
         time = elapsed;
         for (const tick of timers) tick();
@@ -71,4 +75,6 @@ test('同文档重入不叠加定时器，样式刷新独立于钩子修复，�
     window.dispatchEvent(new Event('focus'));
     window.dispatchEvent(new Event('ac:settings-changed'));
     assert.deepEqual([timers.size, ipc, styles], [0, 2, 4]);
+    assert.equal(watching, 0, '销毁后不再监听成就');
+    assert.deepEqual([friends, synced], [0, 0], '销毁后不再盯好友，也不再响应设置');
 });

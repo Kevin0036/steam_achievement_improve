@@ -1,0 +1,122 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>成就收藏册 · 好友串门与新卡快报（预览）</title>
+<link rel="stylesheet" href="/theme/options/fonts/beVietnamPro.css">
+<link rel="stylesheet" href="/theme/plugin/src/bottombarpets.css">
+<link rel="stylesheet" href="/theme/plugin/src/visitorpets.css">
+<link rel="stylesheet" href="/theme/plugin/src/friendnews.css">
+<link rel="stylesheet" href="/theme/src/css/ac/tokens.css">
+<link rel="stylesheet" href="/theme/src/css/ac/art.css">
+<link rel="stylesheet" href="/theme/src/css/ac/card.css">
+<style>
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; overflow: hidden; background: #171a21; color: #dcdedf; font: 13px/1.5 "Motiva Sans", "Microsoft YaHei UI", system-ui, sans-serif; }
+  body { display: grid; grid-template-rows: auto 1fr 52px; }
+  .try { position: relative; z-index: 70; display: flex; flex-wrap: wrap; gap: 8px; align-items: center; padding: 10px 16px; background: #0f1217; border-bottom: 1px solid #262b35; }
+  .try b { margin-right: 8px; color: #fff; font-size: 14px; }
+  .try button { min-height: 32px; padding: 0 13px; border: 0; border-radius: 6px; background: #2a303c; color: #e8ecf2; font: inherit; cursor: pointer; }
+  .try button:hover { background: #3a4252; }
+  .try button:focus-visible { outline: 2px solid #8fb7ff; }
+  .try i { width: 1px; height: 20px; background: #2c323d; }
+  .win { display: grid; grid-template-columns: 250px 1fr; min-height: 0; }
+  .list { padding: 12px 8px; background: #24282f; overflow: hidden; }
+  .list div { display: flex; align-items: center; gap: 9px; height: 30px; padding: 0 10px; border-radius: 3px; color: #a9b0ba; white-space: nowrap; overflow: hidden; }
+  .list div:nth-child(2) { background: #3d4450; color: #fff; }
+  .list img { width: 18px; height: 18px; object-fit: cover; border-radius: 2px; }
+  .page { position: relative; overflow: hidden; background: #1b1f27; }
+  .page .hero { display: block; width: 100%; height: 46%; object-fit: cover; -webkit-mask: linear-gradient(#000 62%, transparent); }
+  .rows { display: grid; grid-template-columns: 2fr 1fr; gap: 18px; padding: 6px 28px; }
+  .rows section { min-height: 110px; border-radius: 4px; background: #242a34; }
+  .bar { display: flex; align-items: center; justify-content: space-between; padding: 0 20px; background: #171a21; color: #b8bcbf; box-shadow: 0 -1px 0 #0b0d11; }
+</style>
+</head>
+<body>
+  <div class="try" id="try"><b>试试看</b></div>
+  <div class="win">
+    <div class="list" id="list"></div>
+    <div class="page"><img class="hero" src="/assets/1086940/library_hero.jpg" alt=""><div class="rows"><section></section><section></section></div></div>
+  </div>
+  <div class="bar" id="bar"><span>＋　添加游戏</span><span>管理下载</span><span>好友与聊天</span></div>
+  <div class="ac-bb-pets ag-cs-dual-stage" id="stage"></div>
+<script type="module">
+import { mountDualMascotStage } from '/theme/plugin/src/pixelpets.js';
+import { mountVisitors } from '/theme/plugin/src/visitorpets.js';
+import { mountMail } from '/theme/plugin/src/friendmail.js';
+import { openFriendNews } from '/theme/plugin/src/friendnewsview.js';
+import { newsTitle } from '/theme/plugin/src/friendnews.js';
+import { FRIENDS, GAMES, playing, online, news } from './friends-data.js';
+
+const $ = (id) => document.getElementById(id);
+for (const [appid, game] of Object.entries(GAMES)) {
+    const row = document.createElement('div');
+    const icon = Object.assign(new Image(), { src: game.art.capsule[0], alt: '' });
+    row.append(icon, game.name);
+    $('list').append(row);
+}
+const stage = $('stage');
+const place = () => {
+    const r = $('bar').getBoundingClientRect();
+    stage.style.width = `${r.width - 14}px`;
+    stage.style.bottom = `${innerHeight - r.top - 9}px`;
+};
+place();
+const rig = mountDualMascotStage(stage, {});
+let list = [];
+const visitors = mountVisitors(stage, {
+    rig,
+    autoPlay: !new URLSearchParams(location.search).has('quiet'),
+    onOpen: (info) => console.info('打开聊天', info.name),
+    onDismiss: (info) => { list = list.filter((g) => g.id !== info.id); visitors.update(list); },
+    onGone: (info) => { list = list.filter((g) => g.id !== info.id); visitors.update(list); },
+});
+const mail = mountMail(stage, { rig, visitors });
+addEventListener('resize', () => { place(); mail.relayout(); visitors.relayout(); });
+const send = (entries) => mail.deliver({
+    title: newsTitle(entries),
+    avatars: [...new Map(entries.map((e) => [e.friend.id, e.friend.avatar])).values()],
+    count: entries.length,
+    onOpen: (from) => openFriendNews(document, entries, {
+        from,
+        onChat: (friend) => console.info('打开聊天', friend.name),
+        onSpread: () => mail.setEmpty(true),
+        onReturned: () => { mail.setEmpty(false); setTimeout(() => mail.withdraw(), 350); },
+    }),
+    onDismiss() {},
+});
+
+const appids = Object.keys(GAMES);
+let turn = 0;
+const button = (label, run) => {
+    const b = Object.assign(document.createElement('button'), { type: 'button', textContent: label });
+    b.addEventListener('click', run);
+    $('try').append(b);
+    return b;
+};
+const set = (next) => { list = next; visitors.update(list); };
+const nextFriend = () => FRIENDS.find((f) => !list.some((g) => g.id === f.id)) ?? FRIENDS[turn % FRIENDS.length];
+button('好友开始玩游戏', () => {
+    const f = nextFriend();
+    set([playing(f, appids[turn++ % appids.length]), ...list.filter((g) => g.id !== f.id)].slice(0, 3));
+});
+button('TA 换了一款', () => {
+    if (!list.length) return;
+    const [first, ...others] = list;
+    set([playing(first, appids[turn++ % appids.length]), ...others]);
+});
+button('TA 不玩了', () => set(list.slice(0, -1)));
+button('好友只是上线', () => set([...list, online(nextFriend())].slice(-3)));
+$('try').append(document.createElement('i'));
+for (const [id, name] of [['highFive', '击掌'], ['ball', '传球'], ['chase', '你追我赶'], ['cheer', '打气'], ['snack', '分零食']]) button(name, () => visitors.play({ id }));
+button('一起庆祝', () => { rig.notify('aura-complete'); visitors.cheer(); });
+$('try').append(document.createElement('i'));
+button('送来快报', () => send(news(3)));
+button('只有一张', () => send(news(1)));
+button('来了九张', () => send(news(9)));
+window.preview = { rig, visitors, mail, send, news, set, playing, online, FRIENDS, GAMES };
+if (!new URLSearchParams(location.search).has('empty')) setTimeout(() => set([playing(FRIENDS[0], 1245620)]), 900);
+</script>
+</body>
+</html>

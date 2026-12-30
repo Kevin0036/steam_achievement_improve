@@ -16,6 +16,8 @@ import { waitForGlobal } from '../../src/js/ac/env.js';
 import { buildPanel, buildPanelContent } from './panel.js';
 import { syncShowcaseCovers } from './showcasecovers.js';
 import { maybeCheckOnOpen, openUpdateDialog } from './update.js';
+import { installClearWatch } from './clearwatch.js';
+import { startFriends, syncFriends } from './friends.js';
 
 const GUARD = Symbol.for('ac.plugin.runtime');
 
@@ -77,6 +79,14 @@ function dispose() {
     disposeBottomBarPets();
 }
 
+/** SteamClient 由 Steam 注入，比插件晚到时等一等 */
+async function startClearWatch() {
+    const client = await waitForGlobal('SteamClient', { timeout: 60000 });
+    if (lifecycle.signal.aborted || !client) return;
+    const stop = installClearWatch({ log });
+    lifecycle.signal.addEventListener('abort', stop, { once: true });
+}
+
 function registerPanel(React) {
     try {
         window.MILLENNIUM_SIDEBAR_NAVIGATION_PANELS ||= {};
@@ -136,6 +146,7 @@ async function bootstrap() {
     listen('ac:open-settings', openPluginSettings);
     listen('ac:settings-changed', () => {
         refreshLibraryStyles();
+        syncFriends();
     });
     listen('ac:cardpack-opened', (event) => {
         maybeCheckOnOpen(event?.detail?.host ?? null);
@@ -156,5 +167,8 @@ if (!window[GUARD]) {
     window[GUARD] = dispose;
     listen('unload', dispose);
     installLibraryWindowHook();
+    // 不等面板就绪：Steam 一启动就开游戏也要记得到
+    startClearWatch();
+    lifecycle.signal.addEventListener('abort', startFriends({ log }), { once: true });
     bootstrap().catch((err) => log('初始化失败', err));
 }

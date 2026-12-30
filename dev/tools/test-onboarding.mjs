@@ -120,6 +120,23 @@ describe('新手引导', { concurrency: 3 }, () => {
         await page.context().close();
     });
 
+    test('抽卡这一步点了「重新入册」：等入册动画播完才盖章', async () => {
+        const { page, errors } = await openGuide('binding=sequential&fresh=1&at=12');
+        await goToStep(page, '把卡片抽出来');
+        await page.locator('.ac-leaf[data-visible] .ac-card[tabindex="0"]').first().press('Enter');
+        await page.waitForSelector('.ac-inspect[data-phase="ready"]');
+        await page.waitForTimeout(400);
+        await page.click('.ac-inspect__replay');
+        await page.waitForSelector('.ac-intro', { state: 'attached' });
+        await page.waitForTimeout(500);
+        assert.equal(await stamps(page), 2, '还在演，先不盖章');
+        await page.waitForFunction(() => !document.querySelector('.ac-book[data-intro]'), null, { timeout: 15000 });
+        await reach(page, '调一下封面');
+        assert.equal(await stamps(page), 3);
+        assert.deepEqual(errors, []);
+        await page.context().close();
+    });
+
     test('停在没有卡的年份页时，抽卡这一步先摊开到最近的一页卡', async () => {
         const { page, errors } = await openBook('binding=sequential&years=1&fresh=1&atYear=2025');
         await page.waitForTimeout(2600);

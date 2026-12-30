@@ -9,7 +9,7 @@
  * 外壳沿用年度最爱的版式（ac-year--annual），两页都只读取卡片已有字段，不额外请求数据。
  */
 
-import { artImage, formatCardDate, formatHours } from './cardview.js';
+import { artImage, formatCardDate, formatCardHours, formatHours, hoursPrefix } from './cardview.js';
 import { STR } from './strings.js';
 
 const TEXT = STR.yearFill;
@@ -211,7 +211,7 @@ function createMonthDetail(doc, root, { year, onJump }) {
                     });
                 }
                 const date = String(formatCardDate(game.completedAt) ?? '').slice(5);
-                const hours = formatHours(game.playtimeMin);
+                const hours = formatCardHours(game);
                 item.append(
                     artImage(doc, game.art?.capsule ?? game.art?.hero ?? [], 'ac-yf__game-art', game.name),
                     el(doc, 'span', 'ac-yf__game-name', game.name),
@@ -313,7 +313,7 @@ function monthRecords(doc, games) {
     const records = el(doc, 'div', 'ac-yf__records');
     const longest = bestBy(games, (game) => Number(game.playtimeMin));
     if (longest) {
-        records.append(recordNode(doc, TEXT.longestLabel, longest.game.name, `${Math.round(longest.value / 60)}h`));
+        records.append(recordNode(doc, TEXT.longestLabel, longest.game.name, `${hoursPrefix(longest.game)}${Math.round(longest.value / 60)}h`));
     }
     const rarest = bestBy(games, (game) => Number(game.rare));
     if (rarest) records.append(recordNode(doc, TEXT.rarestLabel, rarest.game.name, TEXT.rareCount(rarest.value)));

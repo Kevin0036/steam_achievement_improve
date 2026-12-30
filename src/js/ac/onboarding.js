@@ -134,9 +134,9 @@ const STEPS = [
         enter: (scope, book) => { if (!cardSlot(scope)) book.showNearestCards(); },
         target: (scope) => cardSlot(scope)?.getBoundingClientRect(),
         gesture: 'drag',
-        // 抽出来只算一半，放回去才盖章
+        // 抽出来只算一半，放回去才盖章；点了「重新入册」就等它播完
         then: (scope) => Boolean(scope.querySelector('.ac-inspect')),
-        done: (scope, _book, start) => start.then && !scope.querySelector('.ac-inspect'),
+        done: (scope, _book, start) => start.then && !scope.querySelector('.ac-inspect, .ac-book[data-intro]'),
         help: (scope) => scope.querySelector('.ac-inspect__close')?.click(),
     },
     {

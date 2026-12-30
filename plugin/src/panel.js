@@ -11,14 +11,16 @@ import { clearAllManualEntries, getDiagnostics } from '../../src/js/ac/store.js'
 import { openAccountsDialog } from '../../src/js/ac/accountsui.js';
 import { openHiddenCardsDialog } from '../../src/js/ac/hiddencards.js';
 import { copyText } from '../../src/js/ac/clipboard.js';
-import { ALBUM_STYLES, COVER_STYLES, TREE_FEATURE } from '../../src/js/ac/reading.js';
+import { ALBUM_STYLES, COVER_STYLES, HOURS_STYLES, TREE_FEATURE } from '../../src/js/ac/reading.js';
+import { STR } from '../../src/js/ac/strings.js';
 import { OPTIONS, readOptions, writeOptions, resetOptions } from './settings.js';
 import { openReleasesPage } from './release.js';
 import { checkNow } from './update.js';
+import { describeFriends, showFriendNews } from './friends.js';
 import { PLUGIN_VERSION as VERSION } from './mode.js';
 
 const ALBUM_NAME = Object.fromEntries(ALBUM_STYLES.map((item) => [item.id, item.name]));
-const GROUP_IDS = ['layout', 'visual', 'data', 'export', 'about'];
+const GROUP_IDS = ['layout', 'visual', 'friends', 'data', 'export', 'about'];
 
 function row(React, label, hint, control, tag = null, modifier = null) {
     return React.createElement(
@@ -145,6 +147,7 @@ function buildPanelComponent(React) {
         const [openGroups, setOpenGroups] = React.useState(() => ({
             layout: true,
             visual: true,
+            friends: true,
             data: false,
             export: false,
             about: false,
@@ -152,6 +155,7 @@ function buildPanelComponent(React) {
         const [openMessage, setOpenMessage] = React.useState('');
         const [dateMessage, setDateMessage] = React.useState('');
         const [extraMessage, setExtraMessage] = React.useState('');
+        const [newsMessage, setNewsMessage] = React.useState('');
         const [guideMessage, setGuideMessage] = React.useState('');
         const [exportMessage, setExportMessage] = React.useState('');
         const [updateMessage, setUpdateMessage] = React.useState('');
@@ -211,6 +215,20 @@ function buildPanelComponent(React) {
             setGuideMessage(handled ? '' : '请先打开成就卡包，再从这里查看新手引导。');
         };
 
+        const requestInfo = () => {
+            let handled = false;
+            window.dispatchEvent(
+                new CustomEvent('ac:info-open', {
+                    detail: {
+                        onOpen: () => {
+                            handled = true;
+                        },
+                    },
+                }),
+            );
+            setDateMessage(handled ? '' : '请先打开成就卡包，再从这里补日期和时长。');
+        };
+
         const requestExtraScan = () => {
             let handled = false;
             window.dispatchEvent(
@@ -225,11 +243,21 @@ function buildPanelComponent(React) {
             setExtraMessage(handled ? '' : '请先打开成就卡包，再扫描库外游戏。');
         };
 
+        const requestFriendNews = async () => {
+            setNewsMessage('正在看这一周的好友动态…');
+            try {
+                setNewsMessage(await showFriendNews(rootRef.current?.ownerDocument ?? document, setNewsMessage));
+            } catch (err) {
+                setNewsMessage(`没打开：${err?.message ?? err}`);
+            }
+        };
+
         const requestDiagnostics = async (event) => {
             const doc = event?.currentTarget?.ownerDocument ?? document;
             let line = '';
             try {
                 line = String(getDiagnostics() ?? '').trim();
+                if (line) line += ` | ${describeFriends()}`;
             } catch {
                 line = '';
             }
@@ -464,7 +492,7 @@ function buildPanelComponent(React) {
                     id: 'visual',
                     title: '卡片视觉与桌宠',
                     summary: visualSummary,
-                    count: 4,
+                    count: 5,
                     open: openGroups.visual,
                     onToggle: () => toggleGroup('visual'),
                     children: [
@@ -479,6 +507,20 @@ function buildPanelComponent(React) {
                                 (checked) => patch(OPTIONS.customCovers, checked ? '开启' : '关闭'),
                                 themeActive,
                             ),
+                        ),
+                        row(
+                            React,
+                            STR.reading.hoursLabel,
+                            STR.reading.hoursDesc,
+                            select(
+                                React,
+                                options[OPTIONS.hours],
+                                HOURS_STYLES.map((item) => [item.id, item.name]),
+                                (value) => patch(OPTIONS.hours, value),
+                                themeActive,
+                            ),
+                            null,
+                            'ac-plugin-row--select',
                         ),
                         row(
                             React,
@@ -520,7 +562,56 @@ function buildPanelComponent(React) {
                     ],
                 }),
 
-                // 3. 卡片与数据管理
+                // 3. 好友
+                groupBox(React, {
+                    id: 'friends',
+                    title: '好友',
+                    summary: `宠物串门${options[OPTIONS.friendPets] !== '关闭' ? '开' : '关'} · 新卡快报${options[OPTIONS.friendNews] !== '关闭' ? '开' : '关'}`,
+                    count: 3,
+                    open: openGroups.friends,
+                    onToggle: () => toggleGroup('friends'),
+                    children: [
+                        row(
+                            React,
+                            '好友宠物串门',
+                            '好友开始玩游戏时，一只代表 TA 的小宠物会跑到底栏，头上顶着那款游戏。点它和 TA 聊天，右键送客。要开着底部栏像素桌宠。',
+                            toggle(
+                                React,
+                                '好友宠物串门',
+                                options[OPTIONS.friendPets] !== '关闭',
+                                (checked) => patch(OPTIONS.friendPets, checked ? '开启' : '关闭'),
+                                options[OPTIONS.bottomPets] === '关闭',
+                            ),
+                        ),
+                        row(
+                            React,
+                            '好友新卡快报',
+                            '最近 7 天有好友打满了新游戏，桌宠旁边就会送来一封信，每周最多一封，点开能看到 TA 们的新卡。只在本机查看，不上传任何好友资料。',
+                            toggle(
+                                React,
+                                '好友新卡快报',
+                                options[OPTIONS.friendNews] !== '关闭',
+                                (checked) => patch(OPTIONS.friendNews, checked ? '开启' : '关闭'),
+                                options[OPTIONS.bottomPets] === '关闭',
+                            ),
+                        ),
+                        row(
+                            React,
+                            '这周的好友新卡',
+                            '不用等信，最近 7 天的随时可以在这里看。',
+                            h(
+                                'button',
+                                { type: 'button', className: 'ac-plugin-btn is-ghost', onClick: requestFriendNews },
+                                '看看这周的',
+                            ),
+                            null,
+                            'ac-plugin-row--action',
+                        ),
+                        newsMessage ? h('div', { className: 'ac-plugin-note' }, newsMessage) : null,
+                    ],
+                }),
+
+                // 4. 卡片与数据管理
                 groupBox(React, {
                     id: 'data',
                     title: '卡片与数据管理',
@@ -594,6 +685,18 @@ function buildPanelComponent(React) {
                         ),
                         row(
                             React,
+                            STR.reading.infoLabel,
+                            STR.reading.infoDesc,
+                            h(
+                                'button',
+                                { type: 'button', className: 'ac-plugin-btn is-ghost', disabled: themeActive, onClick: requestInfo },
+                                STR.reading.infoButton,
+                            ),
+                            null,
+                            'ac-plugin-row--action',
+                        ),
+                        row(
+                            React,
                             '手动填写',
                             '手动补的完成日期与时长。清除后，能取到接口数据的游戏会恢复成接口值。',
                             h(
@@ -618,7 +721,7 @@ function buildPanelComponent(React) {
                     ],
                 }),
 
-                // 4. 印刷素材导出
+                // 5. 印刷素材导出
                 groupBox(React, {
                     id: 'export',
                     title: '印刷素材导出',
@@ -644,7 +747,7 @@ function buildPanelComponent(React) {
                     ],
                 }),
 
-                // 5. 帮助、更新与反馈
+                // 6. 帮助、更新与反馈
                 groupBox(React, {
                     id: 'about',
                     title: '帮助、更新与反馈',

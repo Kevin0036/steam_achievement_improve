@@ -5,6 +5,8 @@ import { test } from 'node:test';
 import STR from '../../millennium/themes/AchievementCollection/src/js/ac/strings.js';
 import { createCardView, createYearSnapshot, sameYearSnapshot } from '../../millennium/themes/AchievementCollection/src/js/ac/view.js';
 import { cardBeforeUpgrade, stripCustomArt } from '../../millennium/themes/AchievementCollection/src/js/ac/model.js';
+import { formatCardDate, formatHours } from '../../millennium/themes/AchievementCollection/src/js/ac/cardview.js';
+import { changesWithClearTime, needsClearTime, withClearTime } from '../../millennium/themes/AchievementCollection/src/js/ac/cleartime.js';
 
 const source = readFileSync(new URL('../../millennium/themes/AchievementCollection/src/js/ac/page.js', import.meta.url), 'utf8')
     .replace(/^import [\s\S]*?;\r?$/gm, '').replace(/^export /gm, '');
@@ -12,7 +14,7 @@ function harness({ binding = 'newest', running = false, options: extraOptions = 
     reading = { tabs: true, tree: false, target: 15 }, treeFeature = true, guideDue = false } = {}) {
     let state = { phase: 'ready', cards: [{ appid: 1, name: 'A', completedAt: 2023 }, { appid: 2, name: 'B', completedAt: 2024 }],
         dates: { running, unavailable: new Set() }, intro: { appids: [], ready: false }, upgrade: { changes: [] }, manualRevision: 0, owner: {} };
-    let hooks = [], cursor = 0, effects = [], listener, yearReads = 0, sorts = 0, classes = [];
+    let hooks = [], cursor = 0, effects = [], listener, yearReads = 0, sorts = 0, refines = 0, classes = [];
     const books = [], introduced = [], upgraded = [], news = [];
     const options = { '卡册装订方式': binding, '年份特殊页': '开启', ...extraOptions };
     const listeners = new Map(), dispatched = [];
@@ -38,8 +40,9 @@ function harness({ binding = 'newest', running = false, options: extraOptions = 
         useEffect(fn, deps) { const i = cursor++; if (!hooks[i] || changed(hooks[i].deps, deps)) effects.push(() => { hooks[i]?.cleanup?.(); hooks[i] = { deps, cleanup: fn() }; }); },
         createElement(type, props) { if (props?.className) classes.push(props.className); if (props?.ref && props.className === 'ac-book-host') props.ref.current = host; return {}; },
     };
-    const cache = { readPosition: () => null, readYearSelections: () => ({}) };
-    const store = { getState: () => state, subscribe(fn) { listener = fn; return () => {}; }, load() {}, loadOwner() {}, pause() {}, ensureAccountScope() {},
+    let infoSeen = [];
+    const cache = { readPosition: () => null, readYearSelections: () => ({}), readInfoSeen: () => new Set(infoSeen), writeInfoSeen(ids) { infoSeen = [...ids]; } };
+    const store = { getState: () => state, subscribe(fn) { listener = fn; return () => {}; }, load() {}, loadOwner() {}, pause() {}, ensureAccountScope() {}, refineClearTimes() { refines += 1; },
         markIntroduced(ids) { introduced.push(...ids); state = { ...state, intro: { ...state.intro, appids: state.intro.appids.filter(id => !ids.includes(id)) } }; listener?.(); },
         markUpgraded(ids) { upgraded.push(...ids); state = { ...state, upgrade: { changes: state.upgrade.changes.filter(c => !ids.includes(c.appid)) } }; listener?.(); } };
     const deps = { getReact: () => React, getReactDom() {}, getThemeOption: (key, fallback) => options[key] ?? fallback,
@@ -55,12 +58,13 @@ function harness({ binding = 'newest', running = false, options: extraOptions = 
         readReading: () => ({ ...reading }), applyBadgeLine() {}, TREE_FEATURE: treeFeature, openReadingSettings() {},
         yearKeyOf: card => { yearReads++; return card.completedAt; },
         sortCards: cards => { sorts++; return [...cards].sort((a, b) => (b.completedAt ?? 0) - (a.completedAt ?? 0)); },
-        createCardView, createYearSnapshot, sameYearSnapshot, cardBeforeUpgrade, stripCustomArt, tagged: () => ({ log() {} }), STR };
+        createCardView, createYearSnapshot, sameYearSnapshot, cardBeforeUpgrade, stripCustomArt,
+        formatCardDate, formatHours, changesWithClearTime, needsClearTime, withClearTime, tagged: () => ({ log() {} }), STR };
     const Page = new Function(...Object.keys(deps), source + '\nreturn Page;')(...Object.values(deps));
     function render(patch = {}) { state = { ...state, ...patch }; listener?.(); cursor = 0; effects = []; classes = []; Page(); for (const effect of effects) effect(); }
     return { render, books, introduced, upgraded, dispatched, news, runTimers, setOptions: patch => Object.assign(options, patch), get state() { return state; },
         notify: detail => listeners.get('ac:update-notice')?.({ detail }), opens: () => dispatched.filter(type => type === 'ac:update-open').length,
-        reads: () => yearReads, sorts: () => sorts, classes: () => classes };
+        send: (type) => listeners.get(type)?.({ detail: {} }), refines: () => refines, reads: () => yearReads, sorts: () => sorts, classes: () => classes };
 }
 
 test('the fill-in button counts zero recorded playtime as missing', () => {
@@ -326,6 +330,35 @@ test('the upgrade waits for the new-card intro', async () => {
     assert.deepEqual(book.upgrades, [[2]]);
 });
 
+test('补日期按钮：推不出全成就时长不出现；看过一次就收起，来了新的缺资料的卡再出现', () => {
+    const h = harness({ reading: { tabs: true, tree: false, target: 15, hours: 'clear' } });
+    const unknown = { appid: 1, name: 'A', completedAt: 2023, playtimeMin: 900, playtimeSource: 'api', clearMin: null, clearSource: 'none' };
+    h.render({ cards: [unknown] });
+    assert.equal(h.classes().includes('ac-date-open'), false, '卡面已经写成「≤」，不催着填');
+
+    const blank = (appid) => ({ appid, name: String(appid), completedAt: 2024, playtimeMin: null });
+    h.render({ cards: [unknown, blank(2)] });
+    assert.ok(h.classes().includes('ac-date-open'));
+    h.send('ac:info-open');
+    h.render();
+    assert.equal(h.classes().includes('ac-date-open'), false, '看过就收起');
+    h.render({ cards: [unknown, blank(2), blank(3)] });
+    assert.ok(h.classes().includes('ac-date-open'), '新来的还没看过');
+});
+
+test('年度回顾只在选了全成就时长、册子安静下来以后才去取', () => {
+    const reading = { tabs: true, tree: false, target: 15, hours: 'total' };
+    const h = harness({ reading });
+    h.render();
+    assert.equal(h.refines(), 0, '默认的总时长不发这个请求');
+    reading.hours = 'clear';
+    h.render({ syncing: true });
+    assert.equal(h.refines(), 0);
+    h.render({ syncing: false });
+    h.render({ manualRevision: 1 });
+    assert.equal(h.refines(), 1);
+});
+
 test('update prompt waits for the badge upgrade too', async () => {
     const h = harness();
     h.render({ cards: [h.state.cards[0], purple], upgrade: upgradeOf(), fromCache: false });
@@ -344,6 +377,31 @@ test('hidden cards are excluded from the book and restored when unhidden', () =>
     assert.deepEqual(h.books[0].initialCards.map(c => c.appid), [2]);
     h.render({ hiddenAppids: [], hiddenRevision: 2 });
     assert.deepEqual(h.books[0].replacements.at(-1)?.map(c => c.appid), [2, 1]);
+});
+
+test('卡面时长：切换只重建一次，卡片没变时不重装，推不出来的标成 upper', () => {
+    const reading = { tabs: true, tree: false, target: 15, hours: 'total' };
+    const h = harness({ reading });
+    const cards = [
+        { appid: 1, name: 'A', completedAt: 2023, playtimeMin: 900, playtimeSource: 'api', clearMin: 600, clearSource: 'estimate' },
+        { appid: 2, name: 'B', completedAt: 2024, playtimeMin: 800, playtimeSource: 'api', clearMin: null, clearSource: 'none' },
+    ];
+    const shown = list => Object.fromEntries(list.map(c => [c.appid, [c.playtimeMin, c.hoursKind]]));
+    h.render({ cards });
+    assert.deepEqual(shown(h.books.at(-1).initialCards), { 1: [900, undefined], 2: [800, undefined] });
+
+    const before = h.books.length;
+    reading.hours = 'clear';
+    h.render({ cards });
+    assert.equal(h.books.length, before + 1);
+    assert.deepEqual(shown(h.books.at(-1).initialCards), { 1: [600, 'clear'], 2: [800, 'upper'] });
+
+    // 状态变了但卡片还是同一份：不重建、不重装
+    const replaced = h.books.at(-1).replacements.length;
+    h.render({ syncing: true });
+    h.render({ syncing: false });
+    assert.equal(h.books.length, before + 1);
+    assert.equal(h.books.at(-1).replacements.length, replaced);
 });
 
 test('customCovers toggle strips /customimages/ URLs when turned off', () => {

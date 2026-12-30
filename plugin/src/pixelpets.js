@@ -1079,6 +1079,12 @@ const PARTICLE_SPRITES = {
     ember: { color: '#ff9642', rows: ['x'] },
 };
 
+/**
+ * 像素画布的放大倍数。屏幕缩放是 125% / 150% 时，一格不是整数个像素，格子之间会露出细缝；
+ * 画布按最接近的整数格子画，再由浏览器缩到位（image-rendering: pixelated）。
+ */
+const inkScale = (dpr) => Math.max(PX, Math.round(PX * Math.min(dpr || 1, 2))) / PX;
+
 /* ── 主舞台挂载 ─────────────────────────────────────────────────────────── */
 
 export function mountDualMascotStage(hostEl, options = {}) {
@@ -1236,8 +1242,8 @@ export function mountDualMascotStage(hostEl, options = {}) {
         const cv = doc.createElement('canvas');
         cv.className = 'ag-v2-mascot-canvas';
         cv.style.transformOrigin = '50% 78%';
-        cv.width = Math.round(CANVAS_W * dpr);
-        cv.height = Math.round(CANVAS_H * dpr);
+        cv.width = Math.round(CANVAS_W * inkScale(dpr));
+        cv.height = Math.round(CANVAS_H * inkScale(dpr));
         btn.appendChild(cv);
 
         a.el = btn;
@@ -1551,8 +1557,9 @@ export function mountDualMascotStage(hostEl, options = {}) {
     const renderActor = (actor, now) => {
         if (shouldSleepVram()) return;
         vramReclaimed = false;
-        const needW = Math.round(CANVAS_W * dpr);
-        const needH = Math.round(CANVAS_H * dpr);
+        const scale = inkScale(dpr);
+        const needW = Math.round(CANVAS_W * scale);
+        const needH = Math.round(CANVAS_H * scale);
         if (actor.canvas.width !== needW || actor.canvas.height !== needH) {
             actor.canvas.width = needW;
             actor.canvas.height = needH;
@@ -1615,7 +1622,7 @@ export function mountDualMascotStage(hostEl, options = {}) {
 
         const ctx = actor.ctx;
         if (!ctx) return;
-        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+        ctx.setTransform(scale, 0, 0, scale, 0, 0);
         ctx.clearRect(0, 0, CANVAS_W, CANVAS_H);
         ctx.imageSmoothingEnabled = false;
         drawLayers(ctx, layers, PALETTES[actor.kind], {
@@ -2496,6 +2503,103 @@ export function mountDualMascotStage(hostEl, options = {}) {
             userPaused = Boolean(on);
             syncTimer();
         },
+        /** 地上三只现在的横坐标，串门的客人靠它找空位 */
+        positions: () => troupe.filter((a) => !a.dragging && !a.stackedOn).map((a) => a.x),
+        /** 来客人了：离得最近、手上空着的一只转过去招手 */
+        greet(x) {
+            if (disposed || reducedMotion || isStageBusy()) return;
+            const now = performance.now();
+            const pet = [...troupe].sort((a, b) => Math.abs(a.x - x) - Math.abs(b.x - x))[0];
+            markActivity();
+            if (now < duetUntil) return;
+            startClip(pet, 'wave', 1800, { face: x < pet.x ? 'left' : 'right' });
+            spawnParticle('heart', actorCenterX(pet) - 6, actorHeadY(pet), { sway: 4, vy: -1.0, maxLife: 18 });
+            syncTimer();
+            renderAll();
+        },
+        /**
+         * 借一只去和客人玩。借走期间御三家自己的小剧场停着，用完要 release。
+         * 都忙着（吃东西、被拎着、打盹）时返回 null。
+         * @param {number} x      客人的横坐标，借离得最近的
+         * @param {string} [id]   指定要哪一只
+         */
+        borrow(x, id) {
+            const now = performance.now();
+            if (disposed || parked || reducedMotion || dozing || isStageBusy() || now < duetUntil) return null;
+            const pet = troupe
+                .filter((a) => (id ? a.id === id : !a.clipPose || now >= a.clipUntil || a.clipPose === 'walk'))
+                .sort((a, b) => Math.abs(a.x - x) - Math.abs(b.x - x))[0];
+            if (!pet) return null;
+            duetUntil = Infinity;
+            const home = Math.abs(pet.x - x) < 70 ? getRestPositions()[pet.id] : pet.x;
+            let walking = null;
+            const stop = () => { clearInterval(walking); walking = null; };
+            const free = () => !disposed && !parked && !dozing && !pet.dragging && !pet.stackedOn;
+            const show = (pose, ms, face, extra) => {
+                if (!free()) return;
+                pet.seq = null;
+                startClip(pet, pose, ms, { face, ...extra });
+                syncTimer();
+                renderAll();
+            };
+            const walk = (to, pace) => new Promise((resolve) => {
+                stop();
+                const goal = clampX(to);
+                const step = pace === 'fast' ? 16 : 10;
+                const move = () => {
+                    const left = goal - pet.x;
+                    if (!free() || Math.abs(left) < 2) {
+                        stop();
+                        if (free()) { pet.clipUntil = 0; renderAll(); }
+                        resolve();
+                        return;
+                    }
+                    pet.x += Math.sign(left) * Math.min(step, Math.abs(left));
+                    renderAll();
+                };
+                if (Math.abs(goal - pet.x) >= 2) show('walk', 20000, goal > pet.x ? 'right' : 'left');
+                walking = setInterval(move, TICK_MS);
+            });
+            return {
+                id: pet.id,
+                get x() { return pet.x; },
+                free,
+                walk,
+                pose: show,
+                squash() { if (free()) { playSeq(pet, [['squash', 2], ['tall', 1]]); renderAll(); } },
+                hop(vy) { if (free()) { startBallistic(pet, 0, vy); ensurePhysicsLoop(); } },
+                /** 另外两只在旁边看着 */
+                crowd(pose, ms, face) {
+                    for (const a of troupe) {
+                        if (a !== pet && !a.dragging && !a.stackedOn && (!a.clipPose || performance.now() >= a.clipUntil)) startClip(a, pose, ms, { face });
+                    }
+                },
+                async release() {
+                    stop();
+                    if (free() && Math.abs(pet.x - home) > 6) await walk(home);
+                    if (free()) { pet.clipUntil = 0; separateGround(); renderAll(); }
+                    duetUntil = performance.now() + 1500;
+                },
+            };
+        },
+        dozing: () => dozing,
+        /** 正被拎着或飞在空中的那只在哪儿，没有就是 null */
+        aloft() {
+            const pet = troupe.find((a) => a.dragging || a.ballistic);
+            return pet ? { id: pet.id, x: pet.x, held: pet.dragging } : null;
+        },
+        fx: (kind, x, y, extra = {}) => { if (!disposed) spawnParticle(kind, x, y, { vy: -1, maxLife: 18, ...extra }); },
+        burst: (x, y, count) => { if (!disposed) burstConfetti(x, y, count); },
+        /** 脚边扬起一小撮灰 */
+        puff(x) {
+            if (disposed) return;
+            for (const side of [-1, -1, 1, 1]) {
+                spawnParticle('dot', x + side * rand(4, 12), -7, {
+                    vx: side * rand(0.5, 1.6), vy: rand(-1.1, -0.3), gravity: 0.05,
+                    maxLife: 7, color: '#aab4c6', size: Math.random() < 0.5 ? 3 : 2,
+                });
+            }
+        },
         stepTick(steps = 1) {
             if (disposed) return;
             for (let i = 0; i < steps; i += 1) onHeartbeat();
@@ -2546,5 +2650,8 @@ export function mountDualMascotStage(hostEl, options = {}) {
         },
     };
 }
+
+/* 串门的小宠物（visitorsprites.js / visitorpets.js）用同一套网格和画法 */
+export { PX, CANVAS_W, CANVAS_H, L, SHARED_COLORS, drawLayers, inkScale };
 
 export default { mountDualMascotStage };

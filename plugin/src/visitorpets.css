@@ -1,0 +1,214 @@
+/* ============================================================================
+ * 成就收藏册 · 好友宠物串门
+ * ----------------------------------------------------------------------------
+ * 和御三家同在底栏舞台里，用同一套 96×84 的坐标。卡片画在宠物后面，
+ * 下沿被头顶和耳朵挡住一点，看起来是夹着、顶着的，不是浮在上面。
+ * ==========================================================================*/
+
+.ac-guest {
+    position: absolute;
+    left: 0;
+    bottom: 0;
+    width: 96px;
+    height: 84px;
+    z-index: 20;
+    pointer-events: none;
+    will-change: transform;
+}
+
+/* 还在底栏后面时，脚底线以下看不见 */
+.ac-guest[data-behind] {
+    clip-path: inset(-120px -40px 9px -40px);
+}
+
+.ac-guest::after {
+    content: "";
+    position: absolute;
+    left: 50%;
+    bottom: 2px;
+    width: 38px;
+    height: 6px;
+    transform: translateX(-50%);
+    border-radius: 999px;
+    background: radial-gradient(50% 50% at 50% 50%, rgba(0, 0, 0, 0.42), rgba(0, 0, 0, 0.16) 58%, transparent);
+}
+
+.ac-guest[data-behind]::after {
+    opacity: 0;
+}
+
+.ac-guest__body {
+    position: absolute;
+    inset: 0;
+    z-index: 1;
+}
+
+.ac-guest__canvas {
+    position: absolute;
+    inset: 0;
+    width: 96px;
+    height: 84px;
+    image-rendering: pixelated;
+}
+
+/* 头顶在第 2 行：(17 + 2) × 3 = 57px，卡的下沿再往下压 2px 藏到头顶后面 */
+.ac-guest__holder {
+    position: absolute;
+    left: 33px;
+    top: 14px;
+    width: 30px;
+    height: 45px;
+    perspective: 220px;
+}
+
+.ac-guest__card {
+    position: absolute;
+    inset: 0;
+    display: none;
+    place-items: center;
+    transform-origin: 50% 100%;
+    overflow: hidden;
+    border-radius: 3px;
+    background: var(--guest-deep);
+    box-shadow: 0 1px 3px rgba(0, 0, 0, 0.5);
+}
+
+.ac-guest[data-card] .ac-guest__card {
+    display: grid;
+}
+
+.ac-guest__art {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+}
+
+.ac-guest__letter {
+    color: #fff;
+    font: 700 16px/1 "Motiva Sans", "Microsoft YaHei UI", sans-serif;
+}
+
+.ac-guest__card[data-walking] {
+    animation: ac-guest-sway 380ms ease-in-out infinite alternate;
+}
+
+@keyframes ac-guest-sway {
+    from { transform: rotate(-6deg); }
+    to { transform: rotate(4deg); }
+}
+
+.ac-guest__hit {
+    position: absolute;
+    left: 26px;
+    right: 26px;
+    top: 14px;
+    bottom: 3px;
+    pointer-events: auto;
+    cursor: pointer;
+    -webkit-app-region: no-drag;
+}
+
+.ac-guest[data-behind] .ac-guest__hit {
+    pointer-events: none;
+}
+
+/* 扔来扔去的小道具。外层管左右，里面的画布管上下和旋转 */
+.ac-prop {
+    position: absolute;
+    left: 0;
+    bottom: 0;
+    z-index: 30;
+    pointer-events: none;
+}
+
+.ac-prop canvas {
+    display: block;
+    image-rendering: pixelated;
+}
+
+/* 名牌：进门时报个名字，之后只在指针停上去时出现 */
+.ac-guest-plate {
+    position: absolute;
+    left: 0;
+    bottom: 82px;
+    z-index: 44;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    width: max-content;
+    max-width: 268px;
+    padding: 8px 14px 8px 8px;
+    border-radius: 8px;
+    background: #1c212b;
+    box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.08), 0 8px 22px rgba(0, 0, 0, 0.42);
+    color: #eef1f6;
+    font-family: "Be Vietnam Pro", "Motiva Sans", "Microsoft YaHei UI", sans-serif;
+    text-align: left;
+    pointer-events: none;
+    opacity: 0;
+    visibility: hidden;
+    transform: translateY(5px);
+    transition: opacity 0.14s ease, transform 0.18s ease, visibility 0s 0.18s;
+}
+
+.ac-guest-plate[data-show] {
+    opacity: 1;
+    visibility: visible;
+    transform: none;
+    transition: opacity 0.14s ease, transform 0.2s cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+
+.ac-guest-plate__avatar {
+    flex: none;
+    width: 36px;
+    height: 36px;
+    border-radius: 4px;
+    object-fit: cover;
+    background: #2a313e;
+    box-shadow: 0 0 0 2px var(--guest);
+}
+
+.ac-guest-plate__lines {
+    display: grid;
+    gap: 2px;
+    min-width: 0;
+}
+
+.ac-guest-plate b {
+    overflow: hidden;
+    font-size: 13px;
+    font-weight: 600;
+    line-height: 1.3;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.ac-guest-plate span {
+    color: var(--guest);
+    font-size: 12px;
+    line-height: 1.35;
+    overflow-wrap: anywhere;
+}
+
+.ac-guest-plate span[data-online] {
+    color: #a9b4c6;
+}
+
+.ac-guest-plate small {
+    display: none;
+    margin-top: 1px;
+    color: #8b95a6;
+    font-size: 11px;
+    line-height: 1.35;
+}
+
+.ac-guest-plate[data-hover] small {
+    display: block;
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .ac-guest__card[data-walking] { animation: none; }
+    .ac-guest-plate { transition: none; }
+}

@@ -93,6 +93,28 @@ local function file_size(path)
     return size
 end
 
+--- 自己的日志太大时只留最后一段。Millennium 只追加、从不清理，1.2.6 及更早的版本又每次心跳写一行，
+--- 用久了有好几 MB。它是用追加方式打开的，这里写短之后会接着从新的末尾写。
+local LOG_FILE = "AchievementCollection_log.log"
+local LOG_MAX = 512 * 1024
+local LOG_KEEP = 64 * 1024
+local function trim_log()
+    local dir = os.getenv and os.getenv("MILLENNIUM__LOGS_PATH")
+    if not dir or dir == "" then dir = millennium.get_install_path() .. "/logs" end
+    local path = dir .. "/" .. LOG_FILE
+    local size = file_size(path)
+    if not size or size <= LOG_MAX then return end
+    local data = read_file(path)
+    if not data then return end
+    local tail = data:sub(-LOG_KEEP)
+    -- 从整行开始留
+    local newline = tail:find("\n", 1, true)
+    if newline then tail = tail:sub(newline + 1) end
+    if write_file(path, tail) then
+        log_info(string.format("日志已清理：%d KB → %d KB", math.floor(size / 1024), math.floor(#tail / 1024)))
+    end
+end
+
 --- 只在真正需要版本号时读 plugin.json。
 --- 不用 json.decode：坏文件会让 C 函数抛错，进而破坏 handle_evaluate 的返回地址。
 local function read_local_version()
@@ -698,6 +720,7 @@ end
 
 local function on_load()
     logged_showcase_success = false
+    pcall(trim_log)
     log_info("后端已加载 · 当前版本 " .. read_local_version())
     install_showcase()
     if install_persisted_covers() then

@@ -54,6 +54,7 @@ Adds a 「成就卡包」 page to your Steam library that binds every 100%-compl
 - **Turning pages**: scroll the mouse wheel, or click anywhere on the left or right page.
 - **Quick flip**: click or drag the bookmark to jump to the other end of the album. When you come back, it remembers where you were.
 - **Layout**: one large card per page, or four small cards per page.
+- **Playtime**: cards show your total playtime by default. You can switch to 「全成就时长」 (time to 100%), which is how long you had played when you unlocked the last achievement. Older cards are estimated automatically, and a figure that cannot be pinned down is written with "≤".
 - **Binding**: 「顺序入册」 (In order) sorts cards from oldest to newest completion, so each new game goes at the end. 「最新优先」 (Newest first) puts new cards at the front.
 
 The first time you open it, a hands-on guide takes you from the front cover to the back: a pointer shows each move on the album, and you earn a stamp for doing it yourself. To see it again later, click 「查看引导」 (View guide) in the settings.
@@ -75,7 +76,7 @@ Turn past the last page to reach the back cover. It lists your total cards, gold
 
 ![Clear sleeves and a card pulled out](docs/images/show-inspect.en.webp)
 
-Cards sit behind a clear film with a thumb notch on the side. Press and hold the left mouse button on a card and drag it out: drag to turn it, press F to flip it, and press Esc to put it back.
+Cards sit behind a clear film with a thumb notch on the side. Press and hold the left mouse button on a card and drag it out: drag to turn it, press F to flip it, and press Esc to put it back. Click 「重新入册」 (Replay entrance) to watch the card's entrance animation again.
 
 ### Achievement sets
 
@@ -201,6 +202,13 @@ Extends the album's visual style to everyday achievement views across the Steam 
 
 ![Bottom-bar pixel pets](docs/images/pixel-pets.webp)
 
+### Visiting friends and the weekly letter
+
+- **Friends drop by**: when a friend starts a game, a small animal that stands for them runs into the Library bottom bar with that game's cover on its head. There are six kinds, colored after your friend's avatar. Your three pets go over to high-five, pass a ball or share a snack, and dropping a pet next to a guest starts a game right away. Click a guest to chat with that friend; right-click to send it home.
+- **Friends' new cards**: if friends completed games in the last 7 days, a letter arrives next to your pets, at most once a week. Open it to see their new cards.
+
+Both can be turned off in the settings. Friend data is read on your computer only and is never uploaded.
+
 ### Steam Replay
 
 In the Steam client, open Steam Replay 2026 to see the album's base game and DLC badges. Click 「一键截图并复制」 to expand the completed sets and copy a single PNG with their covers, badges, names and dates. If clipboard access fails, the plugin attempts to download the image.
@@ -232,10 +240,13 @@ Adjust these under 「设置」 in the top-right corner of the album, or in the 
 | 扉页统计 (Title page stats) | On | Totals such as cards and trophies on the title page and back cover. |
 | 年份特殊页 (Year pages) | On | Group cards by completion year and add four pages at the start of each year. |
 | 书口年份索引 (Year tabs) | On | Year tabs on the fore-edge; click one to jump to that year. Requires year pages. |
+| 卡面时长 (Playtime on cards) | 总时长 (Total) | Total playtime or time to 100%. Switch it under 「设置」 on the album page. |
 | 入册音效 (Card sound) | On | Soft sounds that follow the new-card animation. |
 | 徽章立体内线 (Badge inner bevel) | On | Subtle bevel line inside the star badge; turn off for a flatter fill. |
 | 读取完成日期 (Read completion dates) | On | When off, completion dates are not filled in for each card, and the card pack opens faster. |
 | 底部栏像素桌宠 (Bottom-bar pixel pets) | On | Three interactive pixel pets on the Library download bar. |
+| 好友宠物串门 (Friends drop by) | On | A friend's animal visits the bottom bar when they start a game. Requires the pixel pets. |
+| 好友新卡快报 (Friends' new cards) | On | A letter when friends completed games in the last 7 days, at most once a week. Requires the pixel pets. |
 | 手动填写 (Manual entry) | — | Fill in dates and playtime by hand in the card pack, and clear them with one click. |
 
 ## Notes
@@ -246,7 +257,8 @@ Adjust these under 「设置」 in the top-right corner of the album, or in the 
 - If a game adds new achievements and you complete it again, it goes into the album as a new card. For games that use achievement sets, a new DLC set does not affect the base-game card.
 - Showcase covers and badges depend on resources available on Steam; when they cannot be loaded, a placeholder or a "no badge" mark is shown.
 - **Network access**: update checks go to GitHub, covers and badges come from Steam's official CDN, fonts come from Google Fonts, and the reading room connects to the share server.
-- **Privacy**: a snapshot is uploaded only when you choose to send out your album. It contains your nickname, avatar, friend code (so friends can add you) and the album contents, but no login information. You can take it back at any time, and the lending code stops working immediately.
+- **Friends**: visits and the weekly letter use the friend activity and achievements your Steam client can see. Anything a friend keeps private stays hidden.
+- **Privacy**: friend data stays on your computer. A snapshot is uploaded only when you choose to send out your album. It contains your nickname, avatar, friend code (so friends can add you) and the album contents, but no login information. You can take it back at any time, and the lending code stops working immediately.
 
 ## Support
 

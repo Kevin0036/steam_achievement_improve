@@ -29,6 +29,13 @@
  *               和日期缓存分开存，清除手动日期时还能退回接口取到的值。
  *   manual-time —— 用户手动填的游玩时长（appid → 分钟）。和手动日期一样只存在本地，
  *               用于 Steam 取不到时长的游戏；清除后同样退回接口值。
+ *   clear-time —— 全成就时长（见 cleartime.js），本体和「本体 + DLC」各一条，和完成时间绑在一起。
+ *               算出来就不再变，之后再玩也不影响；完成时间变了（加了新成就又重新打满）才重算。
+ *   manual-clear —— 用户手动填的全成就时长，用于推不出来的游戏。和 manual-time 分开存：
+ *               切回「总时长」时，卡面仍然显示 Steam 的总时长。
+ *   replay —— Steam 年度回顾里每款游戏每个月的时长，按年存；往年的不会再变，取到一次就不再请求。
+ *   info-seen —— 「补日期 / 时长」弹窗里已经看过的卡：不为它们一直在顶栏挂着按钮。
+ *   unlock-playtime —— 后台在每次解锁成就时记下的 [解锁时间, 当时的时长]，算全成就时长用。
  */
 
 import { CACHE_VERSION } from './selectors.js';
@@ -51,6 +58,11 @@ const KEY_SETS = `${NS}:v${CACHE_VERSION}:sets`;
 const KEY_REVIEW = `${NS}:v${CACHE_VERSION}:review-next`;
 const KEY_UPGRADED = `${NS}:v${CACHE_VERSION}:upgraded`;
 const KEY_HIDDEN = `${NS}:v${CACHE_VERSION}:hidden`;
+const KEY_CLEAR = `${NS}:v${CACHE_VERSION}:clear-time`;
+const KEY_MANUAL_CLEAR = `${NS}:v${CACHE_VERSION}:manual-clear`;
+const KEY_UNLOCKS = `${NS}:v${CACHE_VERSION}:unlock-playtime`;
+const KEY_REPLAY = `${NS}:v${CACHE_VERSION}:replay`;
+const KEY_INFO_SEEN = `${NS}:v${CACHE_VERSION}:info-seen`;
 const RARE_CACHE_VERSION = 4;
 // 完成日期缓存换过两次格式：:dates 是在成就接口还没接通时写下的（失败名单不可信），
 // :completion 整份共用一个 30 天期限。两者都直接弃用，见 readDates()。
@@ -304,6 +316,9 @@ export function writeDates(dates) {
     }));
 }
 
+/** 解锁率的失败记录到期后再留这么久：排队时靠它把刚失败过的放到后面（见 store.js 的 rarityQueue） */
+const RARITY_MEMORY_MS = 30 * 24 * 60 * 60 * 1000;
+
 /* Separate negative cache: never let a failed request overwrite successful data. */
 export function readFailures() {
     const result = new Map();
@@ -312,7 +327,8 @@ export function readFailures() {
         const [key, failure] = Array.isArray(row) ? row : [];
         if (typeof key !== 'string' || !/^(date|rarity|art):\d+$/.test(key)
             || !Number.isFinite(failure?.total) || !Number.isFinite(failure?.retryAt)
-            || failure.retryAt <= Date.now() || typeof failure.reason !== 'string') continue;
+            || failure.retryAt + (key.startsWith('rarity:') ? RARITY_MEMORY_MS : 0) <= Date.now()
+            || typeof failure.reason !== 'string') continue;
         result.set(key, failure);
     }
     return result;
@@ -506,6 +522,110 @@ export function writeManualTimes(manual) {
     writeJson(KEY_MANUAL_TIME, {
         entries: [...manual].filter(([appid, minutes]) => Number.isFinite(appid) && Number.isFinite(minutes) && minutes > 0),
     });
+}
+
+/* ── 全成就时长 ─────────────────────────────────────────────────────────── */
+
+/**
+ * @typedef {{at:number, minutes:number, source:'unlock'|'estimate'}} ClearEntry  at 是对应的完成时间
+ * @returns {Map<number, {base?:ClearEntry, all?:ClearEntry}>}
+ */
+export function readClearTimes() {
+    const records = new Map();
+    const parsed = readJson(KEY_CLEAR);
+    for (const row of Array.isArray(parsed?.entries) ? parsed.entries : []) {
+        const [appid, scope, at, minutes, source] = Array.isArray(row) ? row : [];
+        if (!Number.isFinite(appid) || !Number.isFinite(at) || !Number.isFinite(minutes) || minutes <= 0) continue;
+        if (scope !== 'base' && scope !== 'all') continue;
+        // none：推不出来，这个数是已知的上限
+        const entry = source === 'none' ? { at, max: minutes } : { at, minutes, source: ['unlock', 'replay'].includes(source) ? source : 'estimate' };
+        records.set(appid, { ...records.get(appid), [scope]: entry });
+    }
+    return records;
+}
+
+export function writeClearTimes(records) {
+    const entries = [];
+    for (const [appid, record] of records) {
+        for (const scope of ['base', 'all']) {
+            const entry = record?.[scope];
+            if (entry) entries.push([appid, scope, entry.at, entry.minutes ?? entry.max, entry.source ?? 'none']);
+        }
+    }
+    writeJson(KEY_CLEAR, { entries });
+}
+
+/** @returns {Map<number, {minutes:number, at:number|null}>} at 是填写时的完成时间 */
+export function readManualClears() {
+    const manual = new Map();
+    const parsed = readJson(KEY_MANUAL_CLEAR);
+    for (const row of Array.isArray(parsed?.entries) ? parsed.entries : []) {
+        const [appid, minutes, at] = Array.isArray(row) ? row : [];
+        if (!Number.isFinite(appid) || !Number.isFinite(minutes) || minutes <= 0) continue;
+        manual.set(appid, { minutes: Math.round(minutes), at: Number.isFinite(at) ? at : null });
+    }
+    return manual;
+}
+
+export function writeManualClears(manual) {
+    writeJson(KEY_MANUAL_CLEAR, { entries: [...manual].map(([appid, entry]) => [appid, entry.minutes, entry.at]) });
+}
+
+/** @returns {Map<number, {months:Array<{at:number, games:Array<[number, number]>}>|null, triedAt:number}>} 年份 → 数据；months 为 null 是上次没取到 */
+export function readReplay() {
+    const years = new Map();
+    const parsed = readJson(KEY_REPLAY);
+    for (const row of Array.isArray(parsed?.entries) ? parsed.entries : []) {
+        const [year, triedAt, months] = Array.isArray(row) ? row : [];
+        if (!Number.isInteger(year)) continue;
+        const valid = Array.isArray(months) ? months.filter((month) => Array.isArray(month?.[1])).map(([at, games]) => ({ at, games })) : [];
+        years.set(year, { triedAt: Number(triedAt) || 0, months: valid.length > 0 ? valid : null });
+    }
+    return years;
+}
+
+export function writeReplay(years) {
+    writeJson(KEY_REPLAY, { entries: [...years].map(([year, { triedAt, months }]) => [year, triedAt, months?.map(({ at, games }) => [at, games]) ?? null]) });
+}
+
+/** @returns {Set<number>} */
+export function readInfoSeen() {
+    const parsed = readJson(KEY_INFO_SEEN);
+    return new Set((Array.isArray(parsed?.appids) ? parsed.appids : []).filter(Number.isFinite));
+}
+
+export function writeInfoSeen(appids) {
+    writeJson(KEY_INFO_SEEN, { appids: [...appids] });
+}
+
+/** 只留最近解锁过成就的这么多款，每款最近这么多条：下次打开册子就会用掉，不需要长期保存 */
+const UNLOCK_APPS = 60;
+const UNLOCK_PER_APP = 30;
+/** 一口气跳出好几个成就只记一条 */
+const UNLOCK_MERGE_S = 30;
+
+/** @returns {Map<number, Array<[number, number]>>} appid → [解锁时间（秒）, 当时的时长（分钟）] */
+export function readUnlockSamples() {
+    const samples = new Map();
+    const parsed = readJson(KEY_UNLOCKS);
+    for (const row of Array.isArray(parsed?.entries) ? parsed.entries : []) {
+        const [appid, list] = Array.isArray(row) ? row : [];
+        if (!Number.isFinite(appid) || !Array.isArray(list)) continue;
+        const valid = list.filter((item) => Array.isArray(item) && Number.isFinite(item[0]) && Number.isFinite(item[1]));
+        if (valid.length > 0) samples.set(appid, valid);
+    }
+    return samples;
+}
+
+export function addUnlockSample(appid, at, minutes) {
+    const samples = readUnlockSamples();
+    const list = samples.get(appid) ?? [];
+    if (list.length > 0 && Math.abs(at - list.at(-1)[0]) <= UNLOCK_MERGE_S) list.pop();
+    list.push([Math.round(at), Math.round(minutes * 10) / 10]);
+    // 重新插到末尾：Map 的顺序就是「最近解锁过」的顺序
+    samples.delete(appid);
+    samples.set(appid, list.slice(-UNLOCK_PER_APP));
+    writeJson(KEY_UNLOCKS, { entries: [...samples].slice(-UNLOCK_APPS) });
 }
 
 /* ── 手动收录的库外游戏 ─────────────────────────────────────────────────── */

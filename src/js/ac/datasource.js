@@ -18,6 +18,8 @@
  *
  * ── 全球完成率：Steam Player.GetGameAchievements 服务 ──────────────────
  *   通过客户端已有 CM 连接获取 player_percent_unlocked（0–100）。
+ *   这张表没取到、或者没带解锁率时，改问 Player.GetGlobalAchievementPercentages
+ *   （Steam 自己的成就页读解锁率用的就是它）。
  *   离线时只读已有 achievementmap（版本 5）作为兜底，不依赖预览服务。
  *
  * ── 完成日期（第三层）：按需、串行、限流 ─────────────────────────────────
@@ -32,7 +34,8 @@
  */
 
 import { DATA } from './selectors.js';
-import { mergeProgress } from './model.js';
+import { BASE_GROUP_ID, mergeProgress } from './model.js';
+import { fetchReplay } from './yearreplay.js';
 import {
     getAchievementCache,
     getApp,
@@ -630,6 +633,8 @@ export async function requestLibraryAssets(appid, { signal } = {}) {
 /* ── 第三层：完成日期 ───────────────────────────────────────────────────── */
 
 const TIMEOUT_MS = 8000;
+/** 没人看过的年份服务器要现算，给它久一点 */
+const REPLAY_TIMEOUT_MS = 25000;
 
 /** 串行队列：绝不并发，一次一个 */
 class SerialQueue {
@@ -758,101 +763,194 @@ export async function requestAchievementSummary(appid, { signal } = {}) {
     }
 }
 
-/** Official schema + global percentages, independent of personal unlock dates. */
-export async function requestGlobalAchievements(appid, { signal, expectedTotal } = {}) {
+/** 备用的解锁率接口只有编号和数字，回得快，不必等满 8 秒 */
+const RATES_TIMEOUT_MS = 4000;
+
+/** 接口给的解锁率可能是数字也可能是字符串；空的、不在 0–100 里的都算没有 */
+function toPercent(raw) {
+    const pct = typeof raw === 'number' || (typeof raw === 'string' && raw.trim() !== '') ? Number(raw) : NaN;
+    return Number.isFinite(pct) && pct >= 0 && pct <= 100 ? pct : null;
+}
+
+/** 和 Steam 自己的判断一致：没连上服务器，不是这款游戏的问题 */
+function isUnreachable(result) {
+    const transportError = result?.Hdr?.()?.transport_error?.();
+    return transportError === 2 || transportError === 3 || result?.GetEResult?.() === 3;
+}
+
+/** @returns {Promise<Map<number, number>|null>} 成就编号 → 全球解锁率 */
+async function requestRates(service, transport, appid, signal) {
+    if (typeof service?.GetGlobalAchievementPercentages !== 'function' || signal?.aborted) return null;
+    try {
+        const result = await withTimeout(
+            service.GetGlobalAchievementPercentages(transport, { appid: Number(appid) }),
+            RATES_TIMEOUT_MS, `GlobalPercentages(${appid})`, signal,
+        );
+        if (result?.GetEResult() !== 1) return null;
+        const rates = new Map();
+        for (const row of result.Body().toObject().achievements ?? []) {
+            if (Number.isInteger(row?.internal_key)) rates.set(row.internal_key, toPercent(row.player_percent_unlocked));
+        }
+        // 个别成就没带数字时 Steam 按 0.1% 显示，照它来；整张表都没有数字就当没取到
+        if (![...rates.values()].some((pct) => pct != null)) return null;
+        for (const [key, pct] of rates) if (pct == null) rates.set(key, 0.1);
+        return rates;
+    } catch (err) {
+        if (!signal?.aborted) out.log(`读取 ${appid} 的解锁率（备用接口）失败：${err?.message ?? err}`);
+        return null;
+    }
+}
+
+/** 成就表里缺解锁率的，按编号从备用接口补上 */
+async function fillRates(rows, service, transport, appid, signal) {
+    const lacking = (row) => toPercent(row.player_percent_unlocked) == null;
+    if (!rows.some(lacking)) return rows;
+    const rates = await requestRates(service, transport, appid, signal);
+    if (!rates) return rows;
+    return rows.map((row) => (lacking(row) && rates.has(row.internal_key)
+        ? { ...row, player_percent_unlocked: rates.get(row.internal_key) } : row));
+}
+
+/** 这个人解锁了哪些成就（编号）；没给 steamid 就是自己。没有记录返回 null，超时照抛 */
+async function requestUnlockedKeys(service, transport, appid, steamid, signal) {
+    const who = steamid ?? getApp()?.GetCurrentUser?.()?.strSteamID;
+    if (!who || typeof service.GetUserAchievements !== 'function') return null;
+    const user = await withTimeout(
+        service.GetUserAchievements(transport, { appid: Number(appid), steamid: who }),
+        TIMEOUT_MS, `UserAchievements(${appid})`, signal,
+    );
+    if (user?.GetEResult() !== 1) return null;
+    const own = user.Body().toObject().achievements;
+    return new Set((Array.isArray(own) ? own : [])
+        .filter((row) => row.unlocked === true && Number.isInteger(row.internal_key))
+        .map((row) => row.internal_key));
+}
+
+/**
+ * 成就表和打满时的总数对不上（后来加了成就、带 DLC 集合、有归档的成就）：找出打满的是哪些。
+ * 先按解锁记录认，认不出再看本体集合、连归档一起算；数目恰好相等才用，都不等返回 null，绝不随便截一段。
+ */
+async function pickCompleted(table, total, unlocked) {
+    const exact = (rows) => (rows.length === total
+        && new Set(rows.map((row) => row.internal_key ?? row.internal_name)).size === total ? rows : null);
+    const base = table.filter((row) => (row.groupid ?? BASE_GROUP_ID) === BASE_GROUP_ID);
+    let keys = null;
+    let failed = null;
+    try { keys = await unlocked(); } catch (err) { failed = err; }
+    const rows = (keys?.size === total ? exact(table.filter((row) => keys.has(row.internal_key))) : null)
+        ?? exact(base.filter((row) => !row.archived))
+        ?? exact(base)
+        ?? exact(table);
+    if (!rows && failed) throw failed; // 只是这次没问到：照原来的，过几分钟再试
+    return rows;
+}
+
+/**
+ * Official schema + global percentages, independent of personal unlock dates.
+ * 接口没取到时退回本地缓存，连缓存也没有就是 { rgAchievements: null }；两种都带 reason，供重试间隔和诊断数据使用：
+ * offline（没连上 Steam）/ timeout / no-service / eresult-N / error / empty。取消时返回 null。
+ * expectedTotal = 打满时一共几个成就；steamid = 谁打满的，不给就是自己。
+ */
+export async function requestGlobalAchievements(appid, { signal, expectedTotal, steamid } = {}) {
     if (signal?.aborted) return null;
+    let reason = 'empty';
     try {
         const api = getMillenniumApi();
         const match = (value) => value && typeof value.GetGameAchievements === 'function';
         const service = api?.findModuleExport?.(match)
             ?? Object.values(api?.findModuleByExport?.(match) ?? {}).find(match);
         const transport = getApp()?.cm?.GetServiceTransport?.();
-        if (service && transport) {
-            const result = await withTimeout(
-                // Language is required by Player.GetGameAchievements, even when only rates are used.
-                service.GetGameAchievements(transport, { appid: Number(appid), language: 'schinese' }),
-                TIMEOUT_MS, `GlobalAchievements(${appid})`, signal,
-            );
-            if (result?.GetEResult() === 1) {
-                let rows = result.Body().toObject().achievements;
-                if (Array.isArray(rows) && rows.length) {
-                    // 名称可能重复或为空，有唯一内部编号时以编号识别成就。
-                    rows = rows.filter(row => !row.archived && (row.internal_name || Number.isInteger(row.internal_key)));
-                    // Games may add achievements after the collection was completed.
-                    // Classify the confirmed unlocked collection, never an arbitrary schema slice.
-                    if (Number.isInteger(expectedTotal) && rows.length > expectedTotal) {
-                        const steamid = getApp()?.GetCurrentUser?.()?.strSteamID;
-                        if (steamid && typeof service.GetUserAchievements === 'function') {
-                            const user = await withTimeout(
-                                service.GetUserAchievements(transport, { appid: Number(appid), steamid }),
-                                TIMEOUT_MS, `UserAchievements(${appid})`, signal,
-                            );
-                            if (user?.GetEResult() === 1) {
-                                const own = user.Body().toObject().achievements;
-                                const keys = new Set((Array.isArray(own) ? own : [])
-                                    .filter((row) => row.unlocked === true && Number.isInteger(row.internal_key))
-                                    .map((row) => row.internal_key));
-                                const matched = rows.filter((row) => keys.has(row.internal_key));
-                                if (keys.size === expectedTotal && matched.length === expectedTotal
-                                    && new Set(matched.map((row) => row.internal_key)).size === expectedTotal) {
-                                    rows = matched;
-                                }
-                            }
-                        }
-                    }
-                    const unique = new Map();
-                    for (const row of rows) {
-                        const id = Number.isInteger(row.internal_key) ? row.internal_key : row.internal_name;
-                        const raw = row.player_percent_unlocked;
-                        const pct = (typeof raw === 'number' || typeof raw === 'string' && raw.trim() !== '')
-                            ? Number(raw) : NaN;
-                        unique.set(id, {
-                            strID: row.internal_name || String(id),
-                            flAchieved: Number.isFinite(pct) && pct >= 0 && pct <= 100 ? pct : undefined,
-                        });
-                    }
-                    if (unique.size) {
-                        const live = [...unique.values()];
-                        // 仅在同一应用的本地表与已确认总数、在线 ID 都一致时补缺，不把新增或 DLC 条目混入。
-                        if (Number.isInteger(expectedTotal) && live.length <= expectedTotal
-                            && (live.length < expectedTotal || live.some(item => item.flAchieved == null))) {
-                            const cached = await requestCachedAchievements(appid, { signal });
-                            const byName = new Map(live.map(item => [item.strID, item]));
-                            const local = cached?.rgAchievements;
-                            if (local?.length === expectedTotal && byName.size === live.length
-                                && local.filter(item => byName.has(item.strID)).length === live.length) {
-                                return {
-                                    rgAchievements: local.map(item => {
-                                        const fresh = byName.get(item.strID);
-                                        return fresh?.flAchieved != null ? fresh : item;
-                                    }),
-                                    source: 'player-service+achievementmap',
-                                };
-                            }
-                        }
-                        return { rgAchievements: live, source: 'player-service' };
-                    }
+        if (!service) reason = 'no-service';
+        else if (!transport) reason = 'offline';
+        else {
+            let schema = null;
+            try {
+                const result = await withTimeout(
+                    // Language is required by Player.GetGameAchievements, even when only rates are used.
+                    service.GetGameAchievements(transport, { appid: Number(appid), language: 'schinese' }),
+                    TIMEOUT_MS, `GlobalAchievements(${appid})`, signal,
+                );
+                if (result?.GetEResult() === 1) schema = result.Body().toObject().achievements;
+                else {
+                    reason = isUnreachable(result) ? 'offline' : `eresult-${result?.GetEResult?.() ?? 'none'}`;
+                    if (reason !== 'offline') out.log(`读取 ${appid} 的全球完成率失败：${reason}`);
                 }
-            } else {
-                out.log(`读取 ${appid} 的全球完成率失败：eresult-${result?.GetEResult?.() ?? 'none'}`);
+            } catch (err) {
+                if (signal?.aborted) return null;
+                reason = /超时/.test(err?.message ?? '') ? 'timeout' : 'error';
+                out.log(`读取 ${appid} 的全球完成率失败：${err?.message ?? err}`);
+            }
+            // 成就表没拿到，但知道一共几个成就：只凭编号和解锁率也能分金银，数目对得上才用
+            let ratesOnly = false;
+            if (!schema?.length && reason !== 'offline' && Number.isInteger(expectedTotal)) {
+                const rates = await requestRates(service, transport, appid, signal);
+                if (rates) {
+                    ratesOnly = true;
+                    schema = [...rates].map(([key, pct]) => ({ internal_key: key, player_percent_unlocked: pct }));
+                }
+            }
+            let rows = schema;
+            if (Array.isArray(rows) && rows.length) {
+                // 名称可能重复或为空，有唯一内部编号时以编号识别成就。
+                const table = rows.filter(row => row.internal_name || Number.isInteger(row.internal_key));
+                rows = table.filter(row => !row.archived);
+                if (Number.isInteger(expectedTotal) && rows.length !== expectedTotal) {
+                    rows = await pickCompleted(table, expectedTotal,
+                        () => requestUnlockedKeys(service, transport, appid, steamid, signal)) ?? rows;
+                    if (signal?.aborted) return null;
+                }
+                if (!ratesOnly) rows = await fillRates(rows, service, transport, appid, signal);
+                if (signal?.aborted) return null;
+                const unique = new Map();
+                for (const row of rows) {
+                    const id = Number.isInteger(row.internal_key) ? row.internal_key : row.internal_name;
+                    unique.set(id, {
+                        strID: row.internal_name || String(id),
+                        flAchieved: toPercent(row.player_percent_unlocked) ?? undefined,
+                    });
+                }
+                if (unique.size && (!ratesOnly || unique.size === expectedTotal)) {
+                    const live = [...unique.values()];
+                    // 仅在同一应用的本地表与已确认总数、在线 ID 都一致时补缺，不把新增或 DLC 条目混入。
+                    if (Number.isInteger(expectedTotal) && live.length <= expectedTotal
+                        && (live.length < expectedTotal || live.some(item => item.flAchieved == null))) {
+                        const cached = await requestCachedAchievements(appid, { signal });
+                        const byName = new Map(live.map(item => [item.strID, item]));
+                        const local = cached?.rgAchievements;
+                        if (local?.length === expectedTotal && byName.size === live.length
+                            && local.filter(item => byName.has(item.strID)).length === live.length) {
+                            return {
+                                rgAchievements: local.map(item => {
+                                    const fresh = byName.get(item.strID);
+                                    return fresh?.flAchieved != null ? fresh : item;
+                                }),
+                                source: 'player-service+achievementmap',
+                            };
+                        }
+                    }
+                    return { rgAchievements: live, source: ratesOnly ? 'player-percentages' : 'player-service' };
+                }
             }
         }
     } catch (err) {
         if (!signal?.aborted) out.log(`读取 ${appid} 的全球完成率失败：${err?.message ?? err}`);
+        reason = /超时/.test(err?.message ?? '') ? 'timeout' : 'error';
     }
     if (signal?.aborted) return null;
     const cached = await requestCachedAchievements(appid, { signal });
-    return cached ? { ...cached, source: 'achievementmap' } : null;
+    if (signal?.aborted) return null;
+    return cached ? { ...cached, source: 'achievementmap', reason } : { rgAchievements: null, reason };
 }
 
 /**
  * 成就集合：一款游戏的成就表（每个成就属于哪个集合、集合是不是 DLC / 归档）和本人的解锁记录
  * （含每个集合是否完成）。两个请求都走客户端已有的 CM 连接，和 Steam 自己的成就页是同一对接口。
  * 原样返回，由 model.js 的 summarizeSets 汇总；任何一个失败都返回 null（不猜）。
+ * 给了 steamid 就是那位好友的解锁记录，不给就是本人的。
  *
  * @returns {Promise<{groups:object[], achievements:object[], user:{achievements:object[], groups:object[]}}|null>}
  */
-export async function requestAchievementSets(appid, { signal } = {}) {
+export async function requestAchievementSets(appid, { signal, steamid = getApp()?.GetCurrentUser?.()?.strSteamID } = {}) {
     const id = Number(appid);
     if (!Number.isFinite(id) || id <= 0 || signal?.aborted) return null;
     try {
@@ -861,7 +959,6 @@ export async function requestAchievementSets(appid, { signal } = {}) {
         const service = api?.findModuleExport?.(match)
             ?? Object.values(api?.findModuleByExport?.(match) ?? {}).find(match);
         const transport = getApp()?.cm?.GetServiceTransport?.();
-        const steamid = getApp()?.GetCurrentUser?.()?.strSteamID;
         if (!service || !transport || !steamid) return null;
         const [game, user] = await Promise.all([
             withTimeout(service.GetGameAchievements(transport, { appid: id, language: 'schinese' }), TIMEOUT_MS, `SetSchema(${id})`, signal),
@@ -876,7 +973,7 @@ export async function requestAchievementSets(appid, { signal } = {}) {
         if (!Array.isArray(schema?.achievements) || schema.achievements.length === 0) return null;
         return {
             groups: Array.isArray(schema.groups) ? schema.groups : [],
-            achievements: schema.achievements,
+            achievements: await fillRates(schema.achievements, service, transport, id, signal),
             user: {
                 achievements: Array.isArray(own?.achievements) ? own.achievements : [],
                 groups: Array.isArray(own?.groups) ? own.groups : [],
@@ -972,6 +1069,28 @@ export async function requestPlayedApps() {
             .filter((row) => Number.isInteger(row.appid) && row.appid > 0);
     } catch (err) {
         out.log(`读取玩过的游戏失败：${err?.message ?? err}`);
+        return null;
+    }
+}
+
+/**
+ * 本账号某一年的 Steam 年度回顾：每款游戏每个月玩了多久（见 yearreplay.js）。
+ * @returns {Promise<Array<{at:number, games:Array<[number, number]>}>|null>} 没有数据或请求失败时是 null
+ */
+export async function requestReplay(year) {
+    try {
+        const api = getMillenniumApi();
+        const match = (value) => value && typeof value.GetUserAchievements === 'function';
+        const service = api?.findModuleExport?.(match)
+            ?? Object.values(api?.findModuleByExport?.(match) ?? {}).find(match);
+        const transport = getApp()?.cm?.GetServiceTransport?.();
+        const steamid = getApp()?.GetCurrentUser?.()?.strSteamID;
+        if (!service || typeof transport?.SendMsg !== 'function' || !steamid) return null;
+        const months = await withTimeout(fetchReplay({ service, transport, steamid, year }), REPLAY_TIMEOUT_MS, `Replay(${year})`);
+        out.log(`年度回顾 ${year}：${months.length} 个月有数据`);
+        return months.length > 0 ? months : null;
+    } catch (err) {
+        out.log(`读取 ${year} 年度回顾失败：${err?.message ?? err}`);
         return null;
     }
 }
