@@ -75,6 +75,23 @@ describe('谁来串门', () => {
         assert.deepEqual(ids(step([play(1, 11)])), ['1']);
     });
 
+    it('送客后换游戏再切回原游戏，好友会再次来访', () => {
+        const { step, watch } = setup([play(1, 10)]);
+        watch.dismiss(watch.guests()[0]);
+        assert.equal(step([play(1, 11)])[0]?.appid, 11);
+        assert.equal(step([play(1, 10)])[0]?.appid, 10);
+    });
+
+    it('送客后短暂退出重开仍不来访，确认退出满 20 秒后重开才来', () => {
+        const { step, watch } = setup([play(1, 10)]);
+        watch.dismiss(watch.guests()[0]);
+        step([friend(1)]);
+        assert.deepEqual(step([play(1, 10)], 15000), []);
+        step([friend(1)]);
+        step(null, 20000);
+        assert.deepEqual(ids(step([play(1, 10)])), ['1']);
+    });
+
     it('名单没变就不通知', () => {
         const { step, world } = setup([play(1, 10)]);
         step(); step();

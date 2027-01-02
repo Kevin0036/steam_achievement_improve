@@ -73,6 +73,7 @@ export function createFriendWatch({ read, onChange, now = Date.now }) {
 
             if (info.gameKey) {
                 if (info.gameKey !== row.gameKey) {
+                    dismissed.delete(`${info.id}:${row.gameKey}`);
                     row.gameKey = info.gameKey;
                     // 一打开就在玩的不知道什么时候开始的，不瞎说「玩了多久」
                     row.since = settled ? at : 0;
